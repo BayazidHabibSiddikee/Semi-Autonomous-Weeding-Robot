@@ -1,5 +1,12 @@
-/** Compact isometric scaffolding for a building under construction. */
-export default function ConstructionArt({progress,remaining,upgrade=false}: {progress:number;remaining:number;upgrade?:boolean}) {
+import { useDeadlineClock } from '../game/useDeadlineClock';
+import { projectQuote, type Building } from '../game/sharedFarm';
+
+/** Update this scaffold alone while the rest of the farm is idle. */
+export default function ConstructionArt({building}: {building:Building}) {
+  const now=useDeadlineClock(building.ready_at ? building.ready_at*1000 : undefined);
+  const remaining=projectQuote(building,now/1000)?.seconds ?? 0;
+  const progress=1-remaining/(Math.max(1,building.pending_level??1)*60);
+  const upgrade=building.level>0;
   const beam='M-30 9 V-27 L-3 -42 L26 -27 V9 L-3 25 L-30 9 M-3 25 V-12 L26 -27 M-30 -27 L-3 -12';
   return <g pointerEvents="none" aria-hidden="true">
     {!upgrade && <>
@@ -15,7 +22,9 @@ export default function ConstructionArt({progress,remaining,upgrade=false}: {pro
       <rect x="-25" y="-10" width="50" height="18" rx="6" fill="#243c30" stroke="#e4cf91" strokeWidth="1.4"/>
       <rect x="-20" y="3" width="40" height="2" rx="1" fill="#63765b"/>
       <rect x="-20" y="3" width={40*Math.max(0,Math.min(1,progress))} height="2" rx="1" fill="#edc45e"/>
-      <text y="0" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#fff1c6">{remaining<=10?'Soon':`${Math.ceil(remaining/60)}m`}</text>
+      <text data-construction-seconds={remaining} y="0" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#fff1c6">
+        {remaining>=60?`${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:`${remaining}s`}
+      </text>
     </g>
   </g>;
 }

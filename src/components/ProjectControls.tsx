@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useDeadlineClock } from '../game/useDeadlineClock';
 import { projectQuote, type Building, type FarmAction } from '../game/sharedFarm';
 
 const button='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829] disabled:opacity-45';
@@ -6,12 +7,8 @@ const button='min-h-11 rounded-xl bg-[#e5e9d6] px-3 py-2 font-bold text-[#203829
 export default function ProjectControls({building,coins,disabled,onAction}:{
   building:Building;coins:number;disabled:boolean;onAction:(action:FarmAction)=>boolean;
 }) {
-  const [now,setNow]=useState(()=>Date.now()/1000);
+  const now=useDeadlineClock(building.ready_at ? building.ready_at*1000 : undefined)/1000;
   const [confirm,setConfirm]=useState(false);
-  useEffect(()=>{
-    const timer=window.setInterval(()=>setNow(Date.now()/1000),1000);
-    return ()=>window.clearInterval(timer);
-  },[]);
   const quote=projectQuote(building,now);
   if(!quote) return null;
   const duration=Math.max(60,Number(building.pending_level??1)*60);

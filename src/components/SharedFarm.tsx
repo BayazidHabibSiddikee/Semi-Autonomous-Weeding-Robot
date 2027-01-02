@@ -15,7 +15,7 @@ import { isRewardedHintAdConfigured, requestOneHintReward } from '../services/re
 import BuildingArt from './BuildingArt';
 import BlendPreview from './BlendPreview';
 import ConstructionArt from './ConstructionArt';
-import ParkedRover from './ParkedRover';
+import ParkedRover, { parkingSpot, RoverTrip, type RoverRoute } from './ParkedRover';
 import ProjectControls from './ProjectControls';
 import { PlayerLanguageSelect } from '../i18n/PlayerLanguage';
 import { useFarmText } from '../i18n/farmText';
@@ -298,7 +298,7 @@ function FarmCart({x,y}: {x:number;y:number}) {
 }
 type BrushSelection={work:FarmWork;indices:number[]};
 type MapFeedback={serial:number;plots:{index:number;label:string}[];buildings:{slot:number;label:string}[];
-  reward?:{coins:number;plot:number;slot?:number}};
+  route?:RoverRoute;reward?:{coins:number;plot:number;slot?:number}};
 type BuildingQuick='water'|'harvest'|'sell'|'collect';
 function buildingQuick(b:FarmCareer['buildings'][number],career:FarmCareer):BuildingQuick|null {
   if(b.level<1 || (b.days_left??0)>0) return null;
@@ -348,7 +348,6 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
   const [mapHeight,setMapHeight]=useState(0);
   const [panPlacement,setPanPlacement]=useState(false);
   const [forecastOpen,setForecastOpen]=useState(false);
-  const [viewportHeight,setViewportHeight]=useState(()=>window.innerHeight);
   const width=compact?440:620,height=compact?450:350;
   const starterFarm=career.plots.filter(p=>p!=='locked').length<=2 && career.buildings.length===0;
   const starterView=compact && starterFarm;
@@ -380,24 +379,18 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
     for(const p of yardPositions()) {
       if(!yardValid(p,rotation,career.buildings,expanded,movingSlot,career.yard_decor)) continue;
       const [rawX,rawY]=yardMapPosition(p);
-      const x=compact?160+(rawX-160)*.73:rawX, y=compact?rawY+5:rawY;
+      const x=compact?160+(rawX-200)*.73:rawX, y=compact?rawY+5:rawY;
       const mark=`M${x-2.3} ${y}l2.3 -1.5 2.3 1.5 -2.3 1.5Z`;
       if(yardPartnerNeighbor(career.buildings,{kind:placementKind,level:1,slot:movingSlot,rotation,position:p})) linked.push(mark);
       else clear.push(mark);
     }
     return {clear:clear.join(''),linked:linked.join('')};
-  },[rotation,movingSlot,placementKind,career.buildings,expanded,compact]);
+  },[rotation,movingSlot,placementKind,career.buildings,career.yard_decor,expanded,compact]);
   const placementPosition=useRef(placement?.position);
   placementPosition.current=placement?.position;
   const conditions=weather(career);
-  const compactHeight=Math.max(390,Math.min(520,520-Math.max(0,760-viewportHeight)*1.35));
-  // Keep the farm as the main play surface at every level on phones.
-  // Convert the rendered height to map coordinates for camera and touch input.
-  const fillMap=!placing && !brush;
-  const mapFitHeight=Math.max(350,Math.min(750,(viewportHeight-300)*width/Math.max(320,mapWidth)));
-  const canvasHeight=fillMap
-    ?Math.max(height,mapHeight>0?mapHeight*width/Math.max(320,mapWidth):mapFitHeight)
-    :starterView && !placing?height:compact && !placing?compactHeight:height, h=canvasHeight/zoom;
+  // Measure the space left by the controls, including the placement drawer.
+  const canvasHeight=Math.max(height,mapHeight*width/Math.max(1,mapWidth)), h=canvasHeight/zoom;
   const visibleCy=h>=height?height/2:Math.max(h/2,Math.min(height-h/2,cy));
   const trails=compact?[
     'M76 100 Q101 128 151 130 L382 121 L392 132 Q248 143 141 144 Q90 139 65 113Z',
@@ -458,10 +451,6 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
     });
     observer.observe(el); return ()=>observer.disconnect();
   },[]);
-  useEffect(()=>{
-    const resize=()=>setViewportHeight(window.innerHeight);
-    window.addEventListener('resize',resize);return ()=>window.removeEventListener('resize',resize);
-  },[]);
   useEffect(()=>{setCamera(homeView());},[width,height,homeZoom,starterView]);
   useEffect(()=>{
     const [x,y]=plotPosition(selected);
@@ -490,9 +479,9 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
     return ()=>el.removeEventListener('wheel',wheel);
   },[zoom,width,height,canvasHeight]);
   return <section ref={container} className="relative overflow-hidden rounded-2xl border border-[#78945f] bg-[#a9c58a]"
-    style={fillMap?{height:'clamp(240px, calc(100dvh - 300px), 620px)',backgroundImage:`url(${paintedMeadow})`,backgroundSize:'cover'}:undefined}>
+    style={{height:'100%',backgroundImage:`url(${paintedMeadow})`,backgroundSize:'cover'}}>
     <svg ref={svg} viewBox={`${cx-w/2} ${visibleCy-h/2} ${w} ${h}`} className="block w-full" aria-label="Farm map" data-compact={compact ? 'true' : 'false'}
-      style={{aspectRatio:`${width} / ${canvasHeight}`,height:fillMap?'100%':undefined,maxHeight:placing?'min(48vh, 420px)':undefined,touchAction:placing || brush || zoom>1?'none':'pan-y'}}
+      style={{height:'100%',touchAction:'none'}}
       onPointerDown={e=>{
         if(brush && !brushPan) {
           brushGesture.current={seen:new Set(),add:null,x:e.clientX,y:e.clientY};
@@ -673,12 +662,12 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       <Tree x={42} y={292} scale={.85}/><Tree x={578} y={294} scale={.9}/>
     </g>}
     {!placing && !brush && career.fleet_ids.map((id,index)=>{
-      const x=(compact?106:162)+index*(compact?38:42), y=compact?123:101;
+      const [x,y]=parkingSpot(index,compact);
       return <Interactive key={id} x={x} y={y}
         label={career.designs.find(d=>d.id===id)?.name??`Rover ${id}`}
         description={ft('Open robot studio')} onClick={()=>onRover(id)} onFocus={()=>focusAt(x,y)}>
         <rect x="-20" y="-20" width="40" height="37" fill="transparent"/>
-        <ParkedRover career={career} id={id}/>
+        <ParkedRover career={career} id={id} moving={feedback?.route?.id===id}/>
       </Interactive>;
     })}
     {(compact?[[24,160,40],[420,200,44],[24,294,43],[410,365,48],[78,413,48]]:
@@ -733,8 +722,6 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       const jobs=workshop?(career.blend_jobs??[]):[];
       const ready=jobs.some(job=>job.ready_at<=Date.now()/1000);
       const useful=buildingQuick(b,career);
-      const remaining=Math.max(0,Number(b.ready_at??(Date.now()/1000+(b.days_left??0)*60))-Date.now()/1000);
-      const progress=1-remaining/(Math.max(1,Number(b.pending_level??1))*60);
       return <Interactive key={b.slot} x={projectYard(yardCenter(b))[0]} y={projectYard(yardCenter(b))[1]} pressed={selectedBuildingSlot===b.slot}
         label={`${b.name || BUILDINGS[b.kind]?.name || 'Building'}${b.queued?', waiting for builder':building?', under construction':useful?`, ${useful} available`:jobs.length?', producing':''}`} onClick={()=>onBuilding(b.slot)}
         onHold={!placing && !brush && !building && !workDisabled?()=>{dragged.current=true;onMoveBuilding(b.slot);}:undefined}
@@ -751,7 +738,7 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
         {previewUpgrade && selectedBuildingSlot===b.slot && !building && b.level<3 && <text y="-58" textAnchor="middle"
           fontSize="11" fontWeight="bold" fill="#fff1c6" stroke="#243c30" strokeWidth="3" paintOrder="stroke"
           pointerEvents="none">L{b.level+1}</text>}
-        {building && !b.queued && <ConstructionArt progress={progress} remaining={remaining} upgrade={b.level>0}/>}
+        {building && !b.queued && <ConstructionArt building={b}/>}
         {b.queued && <g pointerEvents="none"><rect x="-24" y="-12" width="48" height="21" rx="6" fill="#edc45e" stroke="#354630" strokeWidth="2"/>
           <text y="2" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#203829">{ft('Queued')}</text></g>}
         {!useful && jobs.length>0 && <g transform="translate(29 -42)" pointerEvents="none" aria-hidden="true">
@@ -826,6 +813,7 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       </g>;
     })()}
     {!placement && feedback && <g key={feedback.serial} pointerEvents="none" aria-hidden="true">
+      {feedback.route && <RoverTrip career={career} route={feedback.route} compact={compact} plotPosition={plotPosition}/>}
       {feedback.plots.map(({index,label})=>{const [x,y]=plotPosition(index);
         return <g key={`plot-${index}`}>
           {label==='Harvested' && <MapParticles x={x} y={y} crop={career.plot_crops[index]}/>}
@@ -886,7 +874,7 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
       {ft(conditions===1?'Rain':conditions===2?'Hot and dry':'Clear weather')} ▾
     </button>}
     {!placing && !brush && forecastOpen && (()=>{const next=forecastCropDay(career);
-      return <section id="farm-forecast" aria-label={ft('Weather forecast')} className="absolute left-2 top-12 z-10 grid w-[min(270px,85%)] gap-2 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-sm text-[#203829] shadow-lg">
+      return <section id="farm-forecast" aria-label={ft('Weather forecast')} className="absolute left-2 top-12 z-10 grid max-h-[calc(100%-3.5rem)] w-[min(270px,85%)] overflow-y-auto gap-2 rounded-xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-sm text-[#203829] shadow-lg">
         <div className="flex items-center justify-between"><strong>{ft('Weather forecast')}</strong>
           <button type="button" className="min-h-9 rounded-lg bg-[#e0e8c8] px-2 font-bold" onClick={()=>setForecastOpen(false)}>{ft('Close')}</button></div>
         {[1,2,3].map(offset=>{const w=weather(career,career.day+offset);return <div key={offset} className="flex justify-between gap-2">
@@ -997,8 +985,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [legacyAvailable]=useState(()=>{try{return !!localStorage.getItem('agrifarma_career_state_v1');}catch{return false;}});
   const dialog=useRef<HTMLDialogElement>(null);
   const actionPanel=useRef<HTMLElement|null>(null);
-  const hudPanel=useRef<HTMLElement|null>(null);
-  const dockPanel=useRef<HTMLDivElement>(null);
   const mapPanel=useRef<HTMLDivElement>(null);
   const buildingDrag=useRef<{id:number;x:number;y:number;moved:boolean;point:YardPoint|null}|null>(null);
   const suppressBuildingClick=useRef(false);
@@ -1011,7 +997,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const readyRoverQuote=readyRover?roverProductionQuote(c,readyRover.id):null;
   useEffect(()=>{
     if(!feedback) return;
-    const timer=window.setTimeout(()=>setFeedback(null),1500);
+    const timer=window.setTimeout(()=>setFeedback(null),feedback.route?1800:1500);
     return ()=>window.clearTimeout(timer);
   },[feedback]);
   // Time based construction is displayed without loading the 3D engine.
@@ -1076,7 +1062,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       const label=before==='locked'?'Land open':next==='planted'?'Planted':next==='watered'?'Watered':
         next==='ripe'?'Ready':before==='ripe'?'Harvested':'';
       return label?[{index,label}]:[];
-    }).slice(0,5);
+    });
     const buildings=result.data.buildings.flatMap(b=>{
       const before=c.buildings.find(x=>x.slot===b.slot);
       if(!before) return [{slot:b.slot,label:'Building'}];
@@ -1092,7 +1078,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       ['sell','marketSell','deliver'].includes(action.type)?'silo':null;
     const rewardBuilding=earned>0 && rewardKind?c.buildings.find(b=>b.level>0 && b.kind===rewardKind):undefined;
     const reward=earned>0?{coins:earned,plot:selected,slot:rewardBuilding?.slot}:undefined;
-    if(plots.length || buildings.length || reward) setFeedback({serial:++feedbackSerial.current,plots,buildings,reward});
+    const route=action.type==='roverWork' && plots.length
+      ? {id:action.id,work:action.work,indices:plots.map(p=>p.index)} : undefined;
+    if(plots.length || buildings.length || reward) setFeedback({serial:++feedbackSerial.current,plots:plots.slice(0,5),buildings,reward,route});
+    if(route) setReadyRoverId(null);
     setSave(readShared());
     if(action.type==='level') {
       setLevelReveal(level(result.data));
@@ -1492,26 +1481,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
     !c.fleet_ids.includes(sourceDesign.id) && !c.fleet_snapshots[String(sourceDesign.id)] && !layoutIssue(sourceDesign.assembly)
     ? sourceDesign : undefined;
   const showFarmDock=!placement && !brush;
-  const showFarmHud=showFarmDock && (!buildPoint || !sheet);
-  const choosingYardSpot=!!buildPoint;
-  useEffect(()=>{
-    const main=mainPanel.current;
-    if(!main) return;
-    const measure=()=>{
-      main.style.setProperty('--farm-dock-height',`${dockPanel.current?.offsetHeight??0}px`);
-      main.style.setProperty('--farm-hud-height',`${hudPanel.current?.offsetHeight??0}px`);
-    };
-    const observer=new ResizeObserver(measure);
-    if(dockPanel.current) observer.observe(dockPanel.current);
-    if(hudPanel.current) observer.observe(hudPanel.current);
-    measure();
-    return ()=>observer.disconnect();
-  },[showFarmDock,showFarmHud,selectedBuilding?.slot,choosingYardSpot]);
-  return <main ref={mainPanel} className="min-h-0 flex-1 overflow-auto bg-[#e8edd7] p-2 sm:p-4"
-    style={{paddingBottom:'calc(var(--farm-dock-height, 0px) + var(--farm-hud-height, 0px) + 12px)',
-      scrollPaddingBottom:'calc(var(--farm-dock-height, 0px) + var(--farm-hud-height, 0px) + 12px)'}}>
+  const showRoverOrder=!!(roverOrder || roverSaleReceipt || (readyRover && readyRoverQuote));
+  return <main ref={mainPanel} className="farm-main min-h-0 flex-1 overflow-auto bg-[#e8edd7]">
     <FarmGamepadNavigator root={mainPanel} onPlacementMove={movePlacement}/>
-    <div className="farm-screen mx-auto flex min-h-full max-w-[900px] flex-col gap-3">
+    <div className="farm-screen mx-auto flex h-full max-w-[960px] flex-col gap-2">
       <header className="flex items-center gap-1.5 rounded-2xl bg-[#243c30] p-2 text-[#fff1c6] sm:gap-2 sm:p-3">
         <div className="mr-auto"><h1 className="text-xl font-black leading-tight">AgriFarma</h1>
           <button className="block text-left text-xs font-bold" onClick={()=>{setNotice('');setSheet('path');}} aria-label={`Level ${rank}, day ${c.day}. Open farm path`}>
@@ -1529,11 +1502,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <span className="hidden sm:inline">{ft('Menu')}</span>
         </button>
       </header>
-      {!sheet && !placement && !brush && !buildPoint && buildingSlot===null && (roverOrder || roverSaleReceipt || (readyRover && readyRoverQuote)) &&
-        <section aria-label={ft('Rover production')} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
+      {!sheet && !placement && !brush && !buildPoint && buildingSlot===null && !levelReveal && !finishedBuilding && showRoverOrder &&
+        <section aria-label={ft('Rover production')} className="flex items-center gap-1 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]">
           <div className="min-w-0 flex-1" role="status">
             <p className="text-xs font-bold text-[#536444]">{ft(roverOrder?'Rover production':roverSaleReceipt?'Rover sale':'Rover deployed')}</p>
-            <p className="font-black">{roverOrder?.name??roverSaleReceipt?.name??readyRover?.name}</p>
+            <p className="truncate font-black">{roverOrder?.name??roverSaleReceipt?.name??readyRover?.name}</p>
             {roverOrder ? <p className="text-sm">{roverOrder.quantity} × · +{roverOrder.price} {ft('coins')}</p>:
               roverSaleReceipt ? <p className="text-sm">+{roverSaleReceipt.price} {ft('coins')}</p>:
               readyRoverQuote && <p className="text-sm">{ft('Produce for sale')} · {readyRoverQuote.cost} → {readyRoverQuote.price} {ft('coins')}</p>}
@@ -1545,15 +1518,11 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               :ft('Collect rover sale')}
           </button> : roverSaleReceipt ? <button className={button} onClick={()=>setRoverSaleReceipt(null)}>{ft('Dismiss')}</button> :
             readyRover && readyRoverQuote && <>
-              <button className={primary} disabled={save.conflict || !save.available || c.coins<readyRoverQuote.cost}
-                onClick={()=>{if(act({type:'roverProduce',id:readyRover.id,quantity:1})) {setReadyRoverId(null);setRoverSaleReceipt(null);}}}>
-                {ft('Start production')} · {readyRoverQuote.cost} {ft('coins')}
-              </button>
               <button className={button} onClick={()=>{setLibraryId(readyRover.id);setSheet('library');}}>{ft('Review design')}</button>
-              <button className="min-h-10 px-2 font-bold" aria-label={ft('Dismiss')} onClick={()=>setReadyRoverId(null)}>×</button>
+              <button className="min-h-11 min-w-11 font-bold" aria-label={ft('Dismiss')} onClick={()=>setReadyRoverId(null)}>×</button>
             </>}
         </section>}
-      {careerGoal && (!guideVisible || guide>=6) && !sheet && !placement && !brush && !buildPoint && buildingSlot===null && !levelReveal &&
+      {careerGoal && !showRoverOrder && !finishedBuilding && (!guideVisible || guide>=6) && !sheet && !placement && !brush && !buildPoint && buildingSlot===null && !levelReveal &&
         <section className="flex items-center gap-2 rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829]" aria-label={ft('Career goal')}>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold text-[#536444]">{ft('Next goal')} · {careerGoal.index+1}/{CAREER_STEPS.length}</p>
@@ -1563,7 +1532,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <button type="button" className={primary+' !px-2 text-sm'} disabled={save.conflict || !save.available}
             title={ft(careerGoal.detail)} onClick={openCareerGoal}>{ft(careerGoalLabel)} →</button>
         </section>}
-      {finishedBuilding && <section aria-label={ft('Building ready')} data-farm-panel="ready" className="fixed inset-x-2 z-[19] mx-auto grid max-h-[40dvh] max-w-[900px] grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-2 overflow-y-auto rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829] shadow-lg sm:inset-x-4 sm:flex" style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
+      {finishedBuilding && !placement && !brush && !buildPoint && <section aria-label={ft('Building ready')} data-farm-panel="ready" className="grid max-h-[40dvh] grid-cols-[3.5rem_minmax(0,1fr)] items-center gap-2 overflow-y-auto rounded-xl border border-[#a9bd83] bg-[#dce8bc] p-2 text-[#203829] shadow-lg sm:flex">
         <svg viewBox="-45 -52 90 82" className="h-16 w-16 shrink-0 rounded-lg bg-[#c2d6a3]" aria-hidden="true">
           <BuildingArt kind={finishedBuilding.kind} paint={finishedBuilding.paint} modules={finishedBuilding.modules} level={finishedBuilding.level}/>
         </svg>
@@ -1595,7 +1564,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           if(guideAction) act(guideAction); else showGuideStep();
         }}>{ft(guideButton)}</button>}
       </section>}
-      {levelReveal && !sheet && !placement && !brush && (()=>{
+      {levelReveal && !sheet && !placement && !brush && !buildPoint && !finishedBuilding && buildingSlot===null && (()=>{
         const unlocked=(Object.keys(BUILDINGS) as BuildingKind[]).find(k=>BUILDINGS[k].level===levelReveal);
         const crop=levelReveal===2?'Beans':levelReveal===3?'Rice':null;
         const plot=c.plots.indexOf('locked'), canOpen=plot>=0 && PLOT_LEVELS[plot]<=levelReveal;
@@ -1657,9 +1626,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           if(!buildPoint) {setYardCatalogOpen(false);setYardQuickKind(null);setYardQuickParts({});}
           setBuildPoint(point);setBuildingSlot(null);setSheet(null);setNotice('');
         }}}/></div>
-      {buildPoint && !sheet && !placement && !brush && <section ref={hudPanel} aria-label={ft('Build on selected spot')} data-farm-panel="build"
-        style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}
-        className="fixed inset-x-2 z-[19] mx-auto grid max-h-[52dvh] max-w-[900px] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md sm:inset-x-4">
+      {buildPoint && !sheet && !placement && !brush && <section aria-label={ft('Build on selected spot')} data-farm-panel="build"
+        className="grid max-h-[52dvh] gap-2 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-md">
         <div className="flex items-center justify-between gap-2"><div><h2 className="font-black">{ft('Choose a building')}</h2>
           <p className="text-xs text-[#536444]">{ft('Choose a design and build here. Tap the yard to change the spot.')}</p></div>
           <button data-gamepad-back className={button} onClick={()=>setBuildPoint(null)}>{ft('Close')}</button></div>
@@ -1782,29 +1750,6 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         {rank>=2 && <button type="button" className={button+' justify-self-start'} onClick={()=>setSheet('decor')}>{ft('Decorate yard')}</button>}
         {notice && <p role="status" className="text-sm text-[#536444]">{ft(notice)}</p>}
       </section>}
-      {!sheet && !placement && !brush && !selectedBuilding && !guidePrimary && <details className="rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
-        <summary className="cursor-pointer">{ft('Select plot by number')}</summary>
-        <label className="mt-2 flex items-center gap-2">
-        {ft('Select plot')}
-        <select aria-label={ft('Select plot')} value={selected} className="min-h-10 min-w-0 flex-1 rounded-lg border border-[#a9bb8f] bg-white px-2"
-          onChange={e=>{setSelected(Number(e.target.value));setManualPlot(true);setBuildingSlot(null);setNotice('');setHint('');}}>
-          {view.plots.map((state,i)=>state!=='locked' || i===view.plots.indexOf('locked')
-            ? <option key={i} value={i}>{ft('Plot')} {i+1} · {ft(nice(state))}</option> : null)}
-        </select>
-        </label>
-      </details>}
-      {!buildPoint && !placement && !brush && view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
-        <h2 className="text-sm font-black">Building projects</h2>
-        <div className="flex gap-2 overflow-x-auto">
-          {view.buildings.filter(b=>(b.days_left??0)>0).map(b=>{
-            const seconds=Math.max(0,Math.ceil(Number(b.ready_at??0)-Date.now()/1000));
-            return <button key={b.slot} className="min-h-11 shrink-0 rounded-xl bg-[#f5f0dc] px-3 py-2 text-left text-sm font-bold"
-              onClick={()=>{setBuildingSlot(b.slot);setSheet(null);mapPanel.current?.scrollIntoView({block:'nearest'});}}>
-              {BUILDINGS[b.kind].name} · {b.queued?ft('Queued'):`${Math.max(1,Math.ceil(seconds/60))}m`}
-            </button>;
-          })}
-        </div>
-      </section>}
       {placement ? (()=>{
         const moving=placement.movingSlot!==undefined;
         const cost=moving?0:BUILDINGS[placement.kind].cost+placement.modules.reduce((n,m)=>n+(BUILD_MODULES[placement.kind][m]?.cost??0),0);
@@ -1849,7 +1794,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           setPlacement({...placement,kind,...draft,modules:[...draft.modules]});
           setPlanName(draft.name??'');setPlanFeedback('');setNotice('');
         }
-        return <section data-gamepad-placement className={'sticky bottom-2 z-[9] grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg '+(placementOptions || placementDesign?'max-h-[55dvh] overflow-y-auto':'')} aria-label="Place building on farm" data-farm-panel="place">
+        return <section data-gamepad-placement className={'grid gap-2 rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg '+(placementOptions || placementDesign?'max-h-[55dvh] overflow-y-auto':'')} aria-label="Place building on farm" data-farm-panel="place">
           <div className="sticky top-0 z-10 flex items-center gap-2 rounded-xl bg-[#f5f0dc]">
             <svg viewBox="-45 -52 90 82" className="h-14 w-14 shrink-0 rounded-lg bg-[#dce8bc]" aria-hidden="true">
               <BuildingArt kind={placement.kind} paint={placement.paint} modules={placement.modules}/>
@@ -2011,9 +1956,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           {cost>c.coins && <p role="status" className="text-sm">{ft('Not enough coins for selected plots.')}</p>}
           <button data-gamepad-back className="justify-self-start text-sm font-bold underline" onClick={()=>setBrush(null)}>{ft('Cancel')}</button>
         </section>;
-      })() : selectedBuilding ? <section ref={el=>{actionPanel.current=el;hudPanel.current=el;}} aria-label="Selected building" data-farm-panel="selected"
-        className="fixed inset-x-2 z-[19] mx-auto max-h-[48dvh] max-w-[900px] overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg sm:inset-x-4"
-        style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}}>
+      })() : selectedBuilding ? <section ref={actionPanel} aria-label="Selected building" data-farm-panel="selected"
+        className="max-h-[48dvh] overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg">
         <div className="flex items-center gap-3">
           <svg viewBox="-50 -56 100 86" className="h-16 w-20 shrink-0 rounded-xl bg-[#dce8bc]" aria-hidden="true">
             <BuildingArt kind={selectedBuilding.kind} paint={selectedBuilding.paint} modules={selectedBuilding.modules} level={selectedBuilding.level}/>
@@ -2142,9 +2086,9 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         </details>}
         {notice && <p className="mt-1 text-sm" role="status">{ft(notice)}</p>}
       </section> : buildPoint ? null :
-      <section ref={el=>{actionPanel.current=el;hudPanel.current=el;}}
-        className="fixed inset-x-2 z-[19] mx-auto max-h-[35dvh] max-w-[900px] min-w-0 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg sm:inset-x-4"
-        style={{bottom:'calc(var(--farm-dock-height, 64px) + 4px)'}} aria-label="Current farm action" data-farm-panel="action">
+      <section ref={actionPanel}
+        className="max-h-[35dvh] min-w-0 overflow-y-auto rounded-2xl border border-[#a9bd83] bg-[#f5f0dc] p-3 text-[#203829] shadow-lg"
+        aria-label="Current farm action" data-farm-panel="action">
         {guidePrimary && guide<5 && <div className="mb-2 grid gap-1">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-bold text-[#536444]">{ft('First harvest')} · {guide+1}/5
@@ -2227,7 +2171,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           </div>
         </details>}
         {state==='watered' && !guidePrimary && !marketAction && !tendPrimary && <p className="mt-1 text-sm">
-          {ft(CROPS[c.plot_crops[selected]])} · {ft(`${c.growth_left[selected]} days to harvest`)}
+          {ft(CROPS[c.plot_crops[selected]])} · {ft(c.growth_left[selected]===1?'1 day to harvest':`${c.growth_left[selected]} days to harvest`)}
         </p>}
         {(notice || (!tendPrimary && (state==='locked' || state==='watered'))) && <p className="mt-1 text-sm" role="status">{notice || (state==='locked' ? `Level ${PLOT_LEVELS[selected]} · ${PLOT_COSTS[selected]} coins. Open plots in order.` : 'Advance the day to grow your crop.')}</p>}
         {order && <p className="mt-1 text-sm font-semibold">Order: {c.crop_stock[String(order.crop)]??0}/{order.units} {CROPS[order.crop]} · due day {order.due}</p>}
@@ -2235,7 +2179,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           (!guidePrimary && level(c)>=2 && brushWorks.length>0) || (!guidePrimary && globalAction)) && <button type="button" className="mt-2 min-h-10 text-sm font-bold text-[#536444] underline"
           onClick={()=>setSheet('work')}>{ft('Farm options')}</button>}
       </section>}
-      {showFarmDock && <div ref={dockPanel} className="fixed inset-x-2 bottom-0 z-20 mx-auto max-w-[900px] sm:inset-x-4"><FarmDock crates={c.crates} products={Number(!!c.tool_order && c.tool_order.readyAt<=Date.now())+(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
+      {showFarmDock && <div className="farm-dock"><FarmDock crates={c.crates} products={Number(!!c.tool_order && c.tool_order.readyAt<=Date.now())+(c.blend_lots?.length??0)+(c.blend_jobs??[]).filter(j=>j.ready_at<=Date.now()/1000).length} onSelect={destination=>{
         setNotice('');setHint('');setBuildPoint(null);
         if(destination==='farm') {setBuildingSlot(null);setManualPlot(false);mainPanel.current?.scrollTo({top:0});}
         else if(destination==='build') {
@@ -2279,7 +2223,29 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           <p className="text-xs">{ft('Game rates. Region locks after you start farm work.')}</p>
         </div>}
         {sheet==='work' && <section className="grid gap-2" aria-label={ft('Farm options')}>
-
+          <details className="rounded-xl bg-[#e0e8c8] px-3 py-2 text-sm font-bold text-[#203829]">
+            <summary className="cursor-pointer">{ft('Select plot by number')}</summary>
+            <label className="mt-2 flex items-center gap-2">
+            {ft('Select plot')}
+            <select aria-label={ft('Select plot')} value={selected} className="min-h-10 min-w-0 flex-1 rounded-lg border border-[#a9bb8f] bg-white px-2"
+              onChange={e=>{setSelected(Number(e.target.value));setManualPlot(true);setBuildingSlot(null);setSheet(null);setNotice('');setHint('');}}>
+              {view.plots.map((state,i)=>state!=='locked' || i===view.plots.indexOf('locked')
+                ? <option key={i} value={i}>{ft('Plot')} {i+1} · {ft(nice(state))}</option> : null)}
+            </select>
+            </label>
+          </details>
+          {!buildPoint && !placement && !brush && view.buildings.some(b=>(b.days_left??0)>0) && <section aria-label="Construction projects" className="grid gap-1 rounded-xl bg-[#dce8bc] p-2">
+            <h2 className="text-sm font-black">Building projects</h2>
+            <div className="flex gap-2 overflow-x-auto">
+              {view.buildings.filter(b=>(b.days_left??0)>0).map(b=>{
+                const seconds=Math.max(0,Math.ceil(Number(b.ready_at??0)-Date.now()/1000));
+                return <button key={b.slot} className="min-h-11 shrink-0 rounded-xl bg-[#f5f0dc] px-3 py-2 text-left text-sm font-bold"
+                  onClick={()=>{setBuildingSlot(b.slot);setSheet(null);mapPanel.current?.scrollIntoView({block:'nearest'});}}>
+                  {BUILDINGS[b.kind].name} · {b.queued?ft('Queued'):`${Math.max(1,Math.ceil(seconds/60))}m`}
+                </button>;
+              })}
+            </div>
+          </section>}
         {!guidePrimary && level(c)>=2 && brushWorks.length>0 && <button className="mt-2 rounded-lg bg-[#e0e8c8] px-3 py-2 text-sm font-bold"
           disabled={save.conflict || !save.available} onClick={()=>{
             setSheet(null);setNotice('');setBrushPan(false);setBrush({work:brushWorks[0],indices:[]});

@@ -23,7 +23,11 @@ try {
   socket=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{socket.onopen=r;socket.onerror=j;});
   let id=0;const pending=new Map();socket.onmessage=e=>{const m=JSON.parse(e.data),p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(m.error):p.resolve(m.result);}};
   const send=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});socket.send(JSON.stringify({id:n,method,params}));});
-  const ev=async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})).result.value;
+  const ev=async expression=>{
+    const result=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+    if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description??result.exceptionDetails.text);
+    return result.result.value;
+  };
   captureFailure=async()=>{
     const dir=resolve('artifacts/farm-review');await mkdir(dir,{recursive:true});
     const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true});
@@ -115,10 +119,20 @@ try {
   await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await delay(200);
   const draggedSpot=await previewPosition();
   if(!draggedSpot||draggedSpot===nextSpot)throw Error('Touch drag did not move the workshop preview.');
-  const placed=await ev(`(()=>{const b=document.querySelector('[data-placement-confirm]');if(!b||b.disabled)return false;b.scrollIntoView({block:'center'});b.click();return true})()`);
+  const placed=await ev(`(()=>{const b=document.querySelector('[data-placement-confirm]');if(!b||b.disabled)return null;
+    b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();const x=r.x+r.width/2,y=r.y+r.height/2;
+    return b.contains(document.elementFromPoint(x,y))?{x,y}:null})()`);
   if(!placed)throw Error('Workshop placement could not be confirmed.');
+  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...placed,id:1}]});
+  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await delay(180);
   let career=await getCareer();
   if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level===0))throw Error('Workshop construction did not start.');
+  const scaffold=()=>ev("Number(document.querySelector('[data-construction-seconds]')?.dataset.constructionSeconds)");
+  const initialSeconds=await scaffold();
+  await delay(1500);
+  const afterSeconds=await scaffold();
+  if(!(initialSeconds>afterSeconds && afterSeconds>0))throw Error(`Construction clock stalled: ${initialSeconds}, ${afterSeconds}`);
+  await saveShot('workshop-construction.png');
   for(let i=0;i<760;i++) {await delay(100);career=await getCareer();if((career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0))break;}
   if(!(career.buildings??[]).some(b=>b.kind==='workshop'&&b.level>0&&b.awaiting_collection))throw Error('Workshop did not complete in 76 seconds.');
   await reloadFarm();
@@ -173,7 +187,7 @@ try {
   if(!(roverCareer.fleet_ids??[]).length)await tapPrefix('Deploy to farm',true);
   career=await getCareer();
   if(!(career.fleet_ids??[]).length)throw Error(`Rover was not deployed: ${JSON.stringify({design:career.designs?.[0],buttons:await ev("[...document.querySelectorAll('button')].filter(b=>!b.disabled).map(b=>b.innerText.trim().replace(/\\s+/g,' ')).slice(-20)")})}`);
-  if(await ev("!!document.querySelector('dialog[open])") ) await tapPrefix('Close',true);
+  if(await ev("!!document.querySelector('dialog[open]')")) await tapPrefix('Close',true);
   await tapPrefix('Farm');
   career=await getCareer();
   if(career.crates>0) {
@@ -196,18 +210,54 @@ try {
     throw Error(`Deployed rover did not water the field and consume fuel and battery energy: ${JSON.stringify({roverTask,plots:career.plots,coins:career.coins,fuelBefore,energyBefore,energyAfter})}`);
   const roverFuelConsumed=fuelBefore-career.coins;
   const roverEnergyConsumed=energyBefore-energyAfter;
-  await delay(200);
-  const evidenceDir=resolve('artifacts/farm-review');await mkdir(evidenceDir,{recursive:true});
+  const routePosition=()=>ev(`(()=>{const g=document.querySelector('[data-rover-route="water"] .farm-rover-trip');if(!g)return null;
+    const m=g.getScreenCTM();return [m.e,m.f]})()`);
+  const routeStart=await routePosition();
+  await delay(360);
+  const routeEnd=await routePosition();
+  if(!routeStart || !routeEnd || Math.hypot(routeStart[0]-routeEnd[0],routeStart[1]-routeEnd[1])<5)
+    throw Error('Deployed rover did not move on the rendered map');
+  await saveShot('rover-route.png');
+  await reloadFarm();
+  const restoredJob=await getCareer();
+  if(restoredJob.coins!==career.coins || restoredJob.fleet_energy[String(roverId)]!==energyAfter ||
+    JSON.stringify(restoredJob.plots)!==JSON.stringify(career.plots) || await routePosition())
+    throw Error('Reload during rover animation changed a completed job.');
+  const evidenceDir=resolve('artifacts/farm-review');
   async function saveShot(name) {
+    const dir=resolve('artifacts/farm-review');await mkdir(dir,{recursive:true});
     const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
-    await writeFile(join(evidenceDir,name),Buffer.from(shot.data,'base64'));
+    await writeFile(join(dir,name),Buffer.from(shot.data,'base64'));
   }
+  async function fieldVisibility() {
+    const layout=await ev(`(()=>{
+      const map=document.querySelector('svg[aria-label="Farm map"]'),action=document.querySelector('[data-farm-panel="action"]');
+      const m=map.getBoundingClientRect(),a=action.getBoundingClientRect(),dock=document.querySelector('nav[aria-label="Farm actions"]').getBoundingClientRect();
+      const plots=[...map.querySelectorAll('.farm-plot-target > g[role="button"]')].filter(b=>!b.ariaLabel.includes('Unlock'));
+      const accessible=plots.filter(b=>{const p=new DOMPoint(0,0).matrixTransform(b.getScreenCTM());
+        return b.contains(document.elementFromPoint(p.x,p.y))}).length;
+      return {width:innerWidth,height:innerHeight,fieldHeight:Math.round(m.height),accessible,total:plots.length,
+        overlap:m.bottom>a.top+1 && m.right>a.left+1, dockVisible:dock.bottom<=innerHeight+1};
+    })()`);
+    if(!layout.total || layout.accessible!==layout.total || layout.overlap || !layout.dockVisible)
+      throw Error('Field controls obscure a plot '+JSON.stringify(layout));
+    return layout;
+  }
+  const fieldLayouts=[await fieldVisibility()];
   const portraitMetrics=await ev("(()=>new Promise(resolve=>{const p=performance,frames=[];let last;function sample(now){if(last!==undefined)frames.push(now-last);last=now;if(frames.length<60){requestAnimationFrame(sample);return;}const sorted=[...frames].sort((a,b)=>a-b),mean=frames.reduce((a,b)=>a+b,0)/frames.length;resolve({viewport:{width:innerWidth,height:innerHeight},resources:p.getEntriesByType('resource').reduce((a,e)=>a+(e.encodedBodySize||0),0),resourceCount:p.getEntriesByType('resource').length,jsHeapUsed:p.memory?.usedJSHeapSize??null,jsHeapTotal:p.memory?.totalJSHeapSize??null,frameSamples:frames.length,averageFps:Math.round(1000/mean),p95FrameMs:Number(sorted[Math.ceil(sorted.length*.95)-1].toFixed(1)),horizontalOverflow:document.documentElement.scrollWidth>innerWidth});}requestAnimationFrame(sample);}))()");
   await saveShot('fresh-journey-mobile-portrait.png');
   await send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true});await delay(250);
   const landscapeMetrics=await ev("(()=>({viewport:{width:innerWidth,height:innerHeight},horizontalOverflow:document.documentElement.scrollWidth>innerWidth}))()");
   await saveShot('fresh-journey-mobile-landscape.png');
-  const evidence={result:'passed',constructionDrag:{beforeSpot,nextSpot,draggedSpot},level:career.rank_floor,sales:career.sales,coins:career.coins,openPlots,
+  fieldLayouts.push(await fieldVisibility());
+  for(const [width,height] of [[320,568],[667,375]]) {
+    await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});await delay(250);
+    fieldLayouts.push(await fieldVisibility());
+    await saveShot(`compact-${width}x${height}.png`);
+  }
+  await send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true});await delay(250);
+  const evidence={result:'passed',fieldLayouts,route:{routeStart,routeEnd,reloadDuringMotion:true},
+    constructionDrag:{beforeSpot,nextSpot,draggedSpot,initialSeconds,afterSeconds},level:career.rank_floor,sales:career.sales,coins:career.coins,openPlots,
     workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,productsSold:career.product_batches_sold,
     customProductName:career.blend_name,deployedRovers:career.fleet_ids.length,roverWateredPlots:career.plots.filter(p=>p==='watered').length,
     roverFuelConsumed,roverEnergyConsumed,roverEnergyRemaining:energyAfter,actions:actionLog.length,

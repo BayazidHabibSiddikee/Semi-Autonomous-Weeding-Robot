@@ -23,45 +23,60 @@
   }
 }
 
-main:has(.farm-screen):has(section[data-farm-panel="ready"]) section[data-farm-panel="action"],
-main:has(.farm-screen):has(section[data-farm-panel="ready"]) section[data-farm-panel="selected"] { display: none; }
-
-/* Give the farm map the broad side of a phone held in landscape. */
+/* Reserve real space for the field, prompts and dock. A changing prompt
+   can resize the field without ever covering a plot or a placement target. */
+.farm-main { padding: 8px 8px 0; }
+.farm-screen > * { flex-shrink: 0; min-width: 0; }
+.farm-screen > .farm-map-area { flex: 1 1 0; min-height: 180px; }
+.farm-screen > [data-farm-panel] { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.farm-screen > [data-farm-panel="place"],
+.farm-screen > [data-farm-panel="plots"] { max-height: 49dvh; }
+.farm-screen:has(> [data-farm-panel="ready"]) > :is([data-farm-panel="action"], [data-farm-panel="selected"]) { display: none; }
+.farm-screen > section:not([data-farm-panel]) { max-height: 22dvh; overflow-y: auto; }
+.farm-screen button { touch-action: manipulation; }
+.farm-screen button:enabled { cursor: pointer; }
+.farm-screen button:focus-visible { outline: 3px solid #c58b1e; outline-offset: 2px; }
+.farm-screen button:enabled:active { filter: brightness(.92); }
+.farm-screen > header { box-shadow: inset 0 -2px #152a2040; }
+.farm-screen > .farm-dock { padding-bottom: 4px; }
+.farm-screen > [data-farm-panel="action"] > div > button[data-gamepad-initial-focus] {
+  max-width: 68%; white-space: normal; box-shadow: inset 0 -3px #ae782d60;
+}
+.farm-screen > [data-farm-panel="action"] h2 { overflow-wrap: anywhere; }
+@media (max-height: 720px) and (orientation: portrait) {
+  .farm-main { padding: 4px 5px 0; }
+  .farm-screen { gap: 5px; }
+  .farm-screen > header { padding: 5px 8px; }
+  .farm-screen > .farm-dock button { min-height: 48px; }
+  .farm-screen > [data-farm-panel="action"] { padding: 8px; max-height: 31dvh; }
+  .farm-screen > section:not([data-farm-panel]) { max-height: 15dvh; }
+  .farm-screen > .farm-map-area { min-height: 156px; }
+}
+/* A sideways phone has room for tools beside the plots. Keep the dock in
+   its own row so the bottom edge of the field remains tappable. */
 @media (orientation: landscape) and (max-height: 540px) {
-  main:has(.farm-screen) { padding: 6px 8px 0 !important; overflow: hidden !important; }
+  .farm-main { padding: 5px 8px 0; }
   .farm-screen {
-    width: 100%; max-width: none; height: 100%; min-height: 0;
-    display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 29vw);
-    grid-template-rows: auto minmax(0, 1fr); gap: 7px;
+    max-width: none; display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(210px, 30vw, 340px);
+    grid-template-rows: auto minmax(0, 1fr) auto; gap: 5px 8px;
   }
-  .farm-screen > header { grid-column: 1 / -1; padding: 5px 10px; }
+  .farm-screen > header { grid-column: 1 / -1; padding: 4px 10px; }
   .farm-screen > header h1 { font-size: 17px; }
-  .farm-map-area { grid-column: 1; grid-row: 2; min-height: 0; align-self: stretch; }
-  .farm-map-area > section { height: 100%; max-height: none; }
-  .farm-map-area svg[aria-label="Farm map"] { height: 100% !important; max-height: calc(100dvh - 61px); }
-  main:has(.farm-screen) > .farm-screen > section:not([data-farm-panel="action"]):not([data-farm-panel="selected"]):not([data-farm-panel="ready"]):not([data-farm-panel="build"]):not([data-farm-panel="place"]):not([data-farm-panel="plots"]) { display: none; }
-  main:has(.farm-screen) section[data-farm-panel="ready"],
-  main:has(.farm-screen) section[data-farm-panel="selected"],
-  main:has(.farm-screen) section[data-farm-panel="build"],
-  main:has(.farm-screen) section[data-farm-panel="place"],
-  main:has(.farm-screen) section[data-farm-panel="plots"] {
-    position: fixed; left: auto; right: 8px; top: 70px; bottom: calc(var(--farm-dock-height, 52px) + 8px);
-    bottom: calc(var(--farm-dock-height, 52px) + 8px);
-    width: min(29vw, 330px); max-width: none; max-height: none;
-    overflow-y: auto; align-content: start;
+  .farm-screen > .farm-map-area { grid-column: 1; grid-row: 2; min-height: 0; }
+  .farm-screen > .farm-dock { grid-column: 1 / -1; grid-row: 3; }
+  .farm-screen > .farm-dock button { min-height: 44px; padding-block: 2px; }
+  .farm-screen > section:not([data-farm-panel]):not([role="alert"]) { display: none; }
+  .farm-main .farm-screen > section[data-farm-panel] {
+    grid-column: 2; grid-row: 2; max-height: none; align-content: start; padding: 9px;
   }
-  main:has(.farm-screen):has(section[data-farm-panel="ready"]) section[data-farm-panel="action"],
-  main:has(.farm-screen):has(section[data-farm-panel="selected"]) section[data-farm-panel="action"] { display: none; }
-  main:has(.farm-screen) section[data-farm-panel="action"] {
-    left: auto !important; right: 8px; top: 70px; bottom: calc(var(--farm-dock-height, 52px) + 8px);
-    width: min(29vw, 330px); max-width: none; max-height: none; padding: 10px;
+  .farm-screen > [data-farm-panel="ready"] { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); }
+  .farm-screen > [data-farm-panel="ready"] > button { grid-column: 1 / -1; }
+  .farm-screen > [data-farm-panel="action"] > div:has(> button[data-gamepad-initial-focus]) {
+    align-items: stretch; flex-direction: column;
   }
-  main:has(.farm-screen) section[data-farm-panel="ready"] {
-    display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); align-content: start;
-  }
-  main:has(.farm-screen) section[data-farm-panel="ready"] > button { grid-column: 1 / -1; }
-  main:has(.farm-screen) section[data-farm-panel="action"] > div:first-of-type { align-items: stretch; flex-direction: column; }
-  main:has(.farm-screen) [aria-label="Farm actions"] { max-width: none; }
+  .farm-screen > [data-farm-panel="action"] > div > button[data-gamepad-initial-focus] { max-width: 100%; }
+  .farm-screen > [role="alert"] { grid-column: 1 / -1; grid-row: 2; align-self: center; z-index: 1; max-height: 100%; }
 }
 
 .tabular-nums {
@@ -99,7 +114,10 @@ main:has(.farm-screen):has(section[data-farm-panel="ready"]) section[data-farm-p
   }
 }
 
+.farm-rover-trip { display: none; }
 @media (prefers-reduced-motion: no-preference) {
+  .farm-rover-trip { display: inline; }
+  .farm-rover-away { display: none; }
   .farm-map-pop { animation: farm-map-pop 1.45s ease-out both; }
   @keyframes farm-map-pop {
     0% { opacity: 0; transform: translateY(8px); }
