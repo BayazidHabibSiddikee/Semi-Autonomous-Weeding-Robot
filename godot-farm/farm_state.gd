@@ -109,6 +109,9 @@ var product_batches_sold := 0
 var career_claimed := 0
 var career_events: Dictionary = {}
 var engineering_values: Array = []
+var precision_hold := false
+const ROVER_BATTERY_CAPACITY := 100
+const ROVER_DAILY_RECHARGE := 24
 var crates := 0
 var runs := 0
 var region := "Bangladesh"
@@ -839,7 +842,7 @@ func next_monthly_charge() -> Dictionary:
 func next_day_preview() -> Dictionary:
 	var weather := next_weather()
 	var irrigation := building_level("irrigation") >= 2
-	var auto_harvest := building_level("harvest") >= 2
+	var auto_harvest := building_level("harvest") >= 2 and not holding_harvest()
 	var watered := 0
 	var ripe := 0
 	var collected := 0
@@ -908,7 +911,8 @@ func _check_rover_shift_available() -> bool:
 	if budget == 0:
 		return false
 	var irrigation := building_level("irrigation")
-	var harvest_level := building_level("harvest")
+	var reserve := holding_harvest()
+	var harvest_level := 0 if reserve else building_level("harvest")
 	var states: Array[String] = []
 	for index in range(plots.size()):
 		states.append(_next_shift_state(index,weather,irrigation,harvest_level))
@@ -919,11 +923,16 @@ func _check_rover_shift_available() -> bool:
 		if not blocks.has("work") or (blocks.has("dry") and weather == RAIN) or program_sensor(parts,blocks,weather).is_empty():
 			continue
 		var profile := rover_profile(parts,str(snapshot.get("controller","steady")))
-		var fuel := ceili(_shift_energy(profile,blocks,weather)/250.0)
+		var motion := _shift_energy(profile,blocks,weather)
+		var charge := mini(ROVER_BATTERY_CAPACITY,rover_battery(int(id))+ROVER_DAILY_RECHARGE)
 		for part in parts:
 			if part.category != "tool":
 				continue
 			var kind := int(part.choice)
+			var joules := motion + _tool_load(kind,parts)
+			if (kind == 1 and reserve) or charge < ceili(joules/12.0):
+				continue
+			var fuel := ceili(joules/250.0)
 			for index in range(states.size()):
 				if states[index] == ["planted","ripe","empty"][kind] and budget >= fuel + (seed_cost(index) if kind == 2 else 0):
 					return true
@@ -975,6 +984,11 @@ func advance_day() -> String:
 	daily_created = 0
 	daily_claimed.clear()
 	# A day of farm work also advances paid workshop orders.
+	var reserve := holding_harvest()
+	for design in designs:
+		var id := int(design.id)
+		if rover_battery(id) < ROVER_BATTERY_CAPACITY:
+			_set_rover_battery(id,rover_battery(id)+ROVER_DAILY_RECHARGE)
 	var workshop_now := Time.get_unix_time_from_system()
 	for job in blend_jobs:
 		job.ready_at = minf(float(job.ready_at), workshop_now)
@@ -997,7 +1011,7 @@ func advance_day() -> String:
 			elif weather == HOT:
 				plots[i] = "planted"
 				dried += 1
-		if plots[i] == "ripe" and building_level("harvest") >= 2:
+		if plots[i] == "ripe" and building_level("harvest") >= 2 and not reserve:
 			var before := coins
 			harvest(i)
 			replant_spent += before-coins
@@ -1039,14 +1053,106 @@ func _shift_energy(profile: Dictionary, blocks: Array, weather: int) -> float:
 	var factor := 0.85 if engineering_values.size() >= 8 and fleet_ids.size() >= 2 else (0.9 if engineering_values.size() >= 2 else 1.0)
 	return motion * factor
 
+func rover_battery(id: int) -> int:
+	var charges: Variant = browser_records.get("fleet_energy")
+	if charges is Dictionary and (charges.get(str(id)) is float or charges.get(str(id)) is int):
+		return clampi(int(charges[str(id)]),0,ROVER_BATTERY_CAPACITY)
+	return ROVER_BATTERY_CAPACITY
+
+func _set_rover_battery(id: int, charge: int) -> void:
+	if not browser_records.get("fleet_energy") is Dictionary:
+		browser_records["fleet_energy"] = {}
+	browser_records.fleet_energy[str(id)] = clampi(charge,0,ROVER_BATTERY_CAPACITY)
+
+func _tool_load(kind: int, parts: Array) -> float:
+	return float([2.0,7.0,4.0][kind]) + (2.0 if sensor_for(parts,"lidar") == "lidar" else 0.5)
+
+func holding_harvest() -> bool:
+	return precision_hold and engineering_values.size() >= 5 and deployed_tool(1)
+
+func _verified_rover(id: int) -> bool:
+	var snapshot: Dictionary = fleet_snapshots.get(str(id),{})
+	var parts := deployed_parts(id)
+	if parts.is_empty() or not _valid_parts(parts): return false
+	var profile := str(snapshot.get("controller","steady"))
+	var blocks := clean_program(snapshot.get("program",DEFAULT_PROGRAM))
+	return snapshot.get("verified","") == _signature(parts,profile,blocks) and not bool(rover_profile(parts,profile).overloaded)
+
+## Scanning is free. Only an explicit, verified harvest can change the field.
+func precision_quote(id: int, fusion: bool) -> Dictionary:
+	var threshold := 75.0 if fusion else (float(engineering_values[4]) if engineering_values.size() >= 5 else 100.0)
+	var weight := float(engineering_values[5]) if fusion and engineering_values.size() >= 6 else -1.0
+	var scan := EngineeringLab.simulated_field_scan(plots,threshold,weight,day)
+	var plan := {"scan":scan,"indices":[],"crates":0,"fuel":0,"battery":0,"seeds":0,"reason":"",
+		"review":int(scan.falseAlarms) > 0 and engineering_values.size() < 7}
+	if engineering_values.size() < (6 if fusion else 5):
+		plan.reason = "Earn the matching engineering certificate first."
+		return plan
+	var camera := false
+	var lidar := false
+	var claw := false
+	for rover in fleet_ids:
+		if not _verified_rover(int(rover)): continue
+		for part in deployed_parts(int(rover)):
+			if part.category == "sensor":
+				camera = camera or int(part.choice) == 0
+				lidar = lidar or int(part.choice) == 1
+			if int(rover) == id and part.category == "tool" and int(part.choice) == 1:
+				claw = true
+	if not claw: plan.reason = "Deploy a rover with a harvesting claw."
+	elif not camera: plan.reason = "Deploy a camera on this rover or a teammate."
+	elif fusion and not lidar: plan.reason = "Add lidar to your deployed fleet for fusion."
+	elif int(scan.targets) == 0: plan.reason = "Water crops and advance the day to ripen them."
+	elif int(scan.hits) == 0: plan.reason = "No ripe plots detected. Harvest by hand or scan another day."
+	if not str(plan.reason).is_empty(): return plan
+	var parts := deployed_parts(id)
+	var snapshot: Dictionary = fleet_snapshots[str(id)]
+	var blocks := clean_program(snapshot.get("program",DEFAULT_PROGRAM))
+	var weather := weather_for_day(day)
+	if program_sensor(parts,blocks,weather).is_empty():
+		plan.reason = "Camera visibility is too low today."
+		return plan
+	var profile := rover_profile(parts,str(snapshot.controller))
+	var joules := _shift_energy(profile,blocks,weather)+_tool_load(1,parts)
+	for number in scan.detected:
+		var i := int(number)-1
+		if plots[i] != "ripe": continue
+		var total := joules * (int(plan.indices.size())+1)
+		if ceili(total/250.0) > coins or ceili(total/12.0) > rover_battery(id): break
+		plan.indices.append(i)
+		plan.battery = ceili(total/12.0)
+		plan.fuel = ceili(total/250.0)
+		plan.crates += harvest_amount(i)+1
+	if plan.indices.is_empty():
+		plan.reason = "Advance a farm day to recharge." if ceili(joules/12.0) > rover_battery(id) else "Earn more fuel coins."
+	plan.seeds = harvest_replant_cost(plan.indices,coins-int(plan.fuel))
+	return plan
+
+func precision_harvest(id: int, fusion: bool, expected: Array, reviewed: bool = false) -> String:
+	var plan := precision_quote(id,fusion)
+	if not str(plan.reason).is_empty(): return str(plan.reason)
+	if bool(plan.review) and not reviewed: return "Review the false alarms before dispatch."
+	if plan.indices != expected: return "The route changed. Scan again."
+	coins -= int(plan.fuel)
+	_set_rover_battery(id,rover_battery(id)-int(plan.battery))
+	for index in plan.indices:
+		var crop := str(int(plot_crops[index]))
+		harvest(index)
+		crop_stock[crop] += 1
+		crates += 1
+	career_events["roverWork"] = true
+	return "Precision harvest · %d crates (+%d bonus) · %d battery · %d coins fuel · %d coins seeds." % [
+		plan.crates,plan.indices.size(),plan.battery,plan.fuel,plan.seeds]
+
 ## An explicit Work block opts a deployed machine into the daily shift.
 ## Snapshot targets so rovers do not repeat work on newly changed plots.
 func _run_rover_shift() -> Dictionary:
 	var targets := {"water":[],"harvest":[],"plant":[]}
+	var reserve := holding_harvest()
 	var states := {"water":"planted","harvest":"ripe","plant":"empty"}
 	for i in range(plots.size()):
 		for job in states:
-			if plots[i] == states[job]:
+			if plots[i] == states[job] and not (reserve and job == "harvest"):
 				targets[job].append(i)
 	var count := 0
 	var fuel := 0
@@ -1087,18 +1193,23 @@ func _run_rover_shift() -> Dictionary:
 				report.reason = "No matching plots."
 			continue
 		var profile := rover_profile(parts,str(snapshot.get("controller","steady")))
-		var joules := _shift_energy(profile,blocks,weather_for_day(day))
+		var motion := _shift_energy(profile,blocks,weather_for_day(day))
 		var order := clean_job_order(snapshot.get("jobOrder"),parts)
 		for job in order:
 			var kind: int = ["water","harvest","plant"].find(job)
 			if not kind in tools:
 				continue
+			var joules := motion + _tool_load(kind,parts)
+			var charge := rover_battery(int(id))
 			var worked := 0
 			var paid_fuel := 0
 			for index in targets[job]:
 				if plots[index] != states[job]:
 					continue
 				var next_fuel := ceili(joules*(worked+1)/250.0)
+				if ceili(joules*(worked+1)/12.0) > charge:
+					report.reason = "Battery low. Advance a day to recharge."
+					break
 				var seeds := seed_cost(index) if job == "plant" else 0
 				if coins < seeds + next_fuel - paid_fuel:
 					report.reason = "Some plots need more fuel or seed coins."
@@ -1116,6 +1227,8 @@ func _run_rover_shift() -> Dictionary:
 					"plant": plant(index)
 				worked += 1
 			count += worked
+			if worked > 0:
+				_set_rover_battery(int(id),charge-ceili(joules*worked/12.0))
 			fuel += paid_fuel
 			report.jobs[job] = worked
 			report.fuel += paid_fuel
@@ -4347,6 +4460,7 @@ func save_game() -> bool:
 	data["product_batches_sold"] = product_batches_sold
 	data["career_milestones"] = {"claimed":career_claimed,"events":career_events}
 	data["engineering_lab"] = engineering_values
+	data["precision_hold"] = precision_hold
 	data["live_days"] = live_days
 	data["auto_replant"] = auto_replant
 	data["day_elapsed"] = day_elapsed
@@ -4925,6 +5039,7 @@ func _load_game_paths(paths: Array) -> bool:
 		product_batches_sold = maxi(0,int(data.get("product_batches_sold",0)))
 		career_claimed = clampi(int(milestones.get("claimed",0)),0,CAREER_STEPS.size())
 		engineering_values = EngineeringLab.clean_values(data.get("engineering_lab",[]))
+		precision_hold = data.get("precision_hold",false) == true
 		career_events = {}
 		var events: Variant = milestones.get("events",{})
 		if events is Dictionary:

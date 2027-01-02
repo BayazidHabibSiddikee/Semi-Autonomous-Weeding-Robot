@@ -19386,26 +19386,121 @@ func _add_next_level_card(rank: int) -> void:
 		if new_plots > 0:
 			stack.add_child(_catalog_label("New land available · %d %s" % [new_plots,"plot" if new_plots == 1 else "plots"]))
 
-func _add_engineering_scan(fusion: bool) -> void:
-	var scan := _button("Run simulated fusion scan" if fusion else "Run simulated camera scan")
-	var report := _catalog_label("")
-	scan.pressed.connect(func() -> void:
-		var result := EngineeringLab.simulated_field_scan(career.plots,75,float(career.engineering_values[5])) if fusion else EngineeringLab.simulated_field_scan(career.plots,float(career.engineering_values[4]))
-		report.text = "Detected plots: %s · ripe found %d/%d · false alarms %d · missed %d" % [
-			str(result.detected),result.hits,result.targets,result.falseAlarms,result.missed]
-	)
-	overlay_body.add_child(scan)
-	overlay_body.add_child(report)
+func _add_engineering_scan(fusion: bool, preferred: int) -> void:
+	var options: Array[int] = []
+	for rover in career.fleet_ids:
+		for part in career.deployed_parts(int(rover)):
+			if part.category == "tool" and int(part.choice) == 1:
+				options.append(int(rover))
+				break
+	var id: int = preferred if preferred in options else (options[0] if not options.is_empty() else 0)
+	var plan := career.precision_quote(id,fusion)
+	var header := _catalog_label("Precision harvest · Simulated readings")
+	header.add_theme_font_size_override("font_size",19)
+	header.add_theme_color_override("font_color",Color("#203829"))
+	overlay_body.add_child(header)
+	if career.engineering_values.size() >= 6:
+		var modes := HBoxContainer.new()
+		overlay_body.add_child(modes)
+		for combined in [false,true]:
+			var mode := _button("Camera + lidar" if combined else "Camera")
+			mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			mode.add_theme_font_size_override("font_size",15)
+			if combined == fusion:
+				mode.add_theme_stylebox_override("normal",_style(Color("#b8d596"),12))
+			mode.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_engineering_lab("",combined,id)
+			)
+			modes.add_child(mode)
+	var readings := GridContainer.new()
+	readings.columns = 4
+	overlay_body.add_child(readings)
+	for i in range(career.plots.size()):
+		var state := str(career.plots[i])
+		if state == "locked": continue
+		var detected: bool = (i+1) in plan.scan.detected
+		var pick: bool = i in plan.indices
+		var text := "Pick" if pick else (("Found" if detected else "Missed") if state == "ripe" else ("Alert" if detected else "Unripe"))
+		var tile := PanelContainer.new()
+		tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tile.add_theme_stylebox_override("panel",_style(Color("#36573e") if pick else (Color("#f5ce74") if detected or state == "ripe" else Color("#e5e9d6")),8))
+		var label := Label.new()
+		label.text = str(i+1)+"\n"+text
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.add_theme_font_size_override("font_size",14)
+		label.add_theme_color_override("font_color",Color.WHITE if pick else Color("#203829"))
+		tile.add_child(label)
+		readings.add_child(tile)
+	overlay_body.add_child(_catalog_label("%d/%d ripe found · %d missed · %d false alarms" % [
+		plan.scan.hits,plan.scan.targets,plan.scan.missed,plan.scan.falseAlarms]))
+	if options.size() > 1:
+		var driver := OptionButton.new()
+		driver.custom_minimum_size.y = 48
+		for rover in options:
+			driver.add_item(career.design_name(rover)+" · %d battery" % career.rover_battery(rover))
+		driver.select(options.find(id))
+		driver.item_selected.connect(func(n: int) -> void:
+			_close_workshop()
+			_open_engineering_lab("",fusion,options[n])
+		)
+		overlay_body.add_child(driver)
+	if str(plan.reason).is_empty():
+		var cost := "%s · %d coins fuel · %d → %d battery" % [
+			career.design_name(id),plan.fuel,career.rover_battery(id),career.rover_battery(id)-int(plan.battery)]
+		if int(plan.seeds) > 0: cost += " · %d coins to replant" % plan.seeds
+		overlay_body.add_child(_catalog_label(cost))
+		var pick := _button("Pick %d crates · +%d included" % [plan.crates,plan.indices.size()])
+		pick.name = "PrecisionPick"
+		pick.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+		if bool(plan.review):
+			pick.disabled = true
+			var review := _button("Skip false alarms")
+			review.pressed.connect(func() -> void:
+				pick.disabled = false
+				review.text = "Picking only ripe plots"
+			)
+			overlay_body.add_child(review)
+		pick.pressed.connect(func() -> void:
+			if pick.disabled: return
+			var before := career.plots.duplicate()
+			var coins_before := career.coins
+			var crates_before := career.crates
+			var note := career.precision_harvest(id,fusion,plan.indices,true)
+			career.save_game()
+			_close_workshop()
+			_refresh(note)
+			_show_changes(before,coins_before,crates_before)
+		)
+		overlay_body.add_child(pick)
+	else:
+		overlay_body.add_child(_catalog_label(str(plan.reason)))
+		if id == 0 or "teammate" in str(plan.reason) or "lidar" in str(plan.reason):
+			var studio := _button("Open Robot Studio")
+			studio.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_workshop(false)
+			)
+			overlay_body.add_child(studio)
+	if id > 0:
+		var hold := _button("Resume auto-harvest" if career.holding_harvest() else "Reserve crops for scans")
+		hold.pressed.connect(func() -> void:
+			career.precision_hold = not career.holding_harvest()
+			career.save_game()
+			_close_workshop()
+			_open_engineering_lab("",fusion,id)
+		)
+		overlay_body.add_child(hold)
+	overlay_body.add_child(_catalog_label("Scan for free. A claw saves one extra crate per ripe plot. Pick missed crops by hand. Reserving crops pauses automatic harvesting."))
 
-func _open_engineering_lab(report_text: String = "") -> void:
+func _open_engineering_lab(report_text: String = "", fusion: bool = false, preferred: int = 0) -> void:
 	if not _open_panel("Engineering lab"): return
 	var stages := EngineeringLab.stages()
 	var index: int = career.engineering_values.size()
 	if not report_text.is_empty(): overlay_body.add_child(_catalog_label(report_text))
 	overlay_body.add_child(_catalog_label("Certificates · %d / %d" % [index,stages.size()]))
-	if index >= 5 and not career.fleet_ids.is_empty():
-		_add_engineering_scan(false)
-		if index >= 6: _add_engineering_scan(true)
+	if index >= 5:
+		_add_engineering_scan(fusion and index >= 6,preferred)
 	if index >= stages.size():
 		overlay_body.add_child(_catalog_label("All certificates earned. With two or more deployed rovers, the fleet plan reduces simulated motion energy by 15%."))
 		return
@@ -25484,6 +25579,14 @@ func _open_rover_dispatch(id: int) -> void:
 		return
 	var snapshot: Dictionary = career.fleet_snapshots.get(str(id),{})
 	var daily: bool = Array(snapshot.get("program",[])).has("work")
+	overlay_body.add_child(_catalog_label("Battery %d/100 · +24 each farm day" % career.rover_battery(id)))
+	if career.engineering_values.size() >= 5:
+		var scan := _button("Precision harvest")
+		scan.pressed.connect(func() -> void:
+			_close_workshop()
+			_open_engineering_lab("",false,id)
+		)
+		overlay_body.add_child(scan)
 	overlay_body.add_child(_catalog_label("Daily shift enabled · Fuel and seeds are charged per job." if daily else "On command · Send this rover to a plot when needed."))
 	overlay_body.add_child(_catalog_label("Choose a field job, or close and drag this rover onto a plot."))
 	var labels := ["Water","Harvest","Sow"]

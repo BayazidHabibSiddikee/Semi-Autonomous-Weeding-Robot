@@ -94,7 +94,7 @@ static func clean_values(raw: Variant) -> Array:
 	return result
 
 ## Synthetic scores for the current field, not predictions from a real model.
-static func simulated_field_scan(plots: Array, threshold: float, camera_weight: float = -1.0) -> Dictionary:
+static func simulated_field_scan(plots: Array, threshold: float, camera_weight: float = -1.0, day: int = 1) -> Dictionary:
 	var positive := [94,86,79,72]
 	var negative := [76,61,41,20]
 	var detected: Array = []
@@ -104,8 +104,9 @@ static func simulated_field_scan(plots: Array, threshold: float, camera_weight: 
 	for i in range(plots.size()):
 		if plots[i] == "locked": continue
 		var ripe: bool = plots[i] == "ripe"
-		var score: float = positive[i%4] if ripe else negative[i%4]
-		var lidar: int = [88,91,83,77][i%4] if ripe else [64,58,39,18][i%4]
+		var sample_index := posmod(i+day-1,4)
+		var score: float = positive[sample_index] if ripe else negative[sample_index]
+		var lidar: int = [88,91,83,77][sample_index] if ripe else [64,58,39,18][sample_index]
 		if camera_weight >= 0: score = (score*camera_weight+lidar*(100-camera_weight))/100.0
 		if ripe: targets += 1
 		if score < threshold: continue
