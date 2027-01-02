@@ -72,7 +72,9 @@ try {
     throw Error('Farm did not reload.');
   };
   await send('Page.enable'); await send('Runtime.enable');
-  await send('Page.addScriptToEvaluateOnNewDocument',{source:`window.__farmLongTasks=[];new PerformanceObserver(list=>window.__farmLongTasks.push(...list.getEntries().map(e=>e.duration))).observe({type:'longtask',buffered:true});`});
+  // This review covers the lightweight fallback; the Godot browser checks are
+  // run separately. Keep the choice across reloads during offline checks.
+  await send('Page.addScriptToEvaluateOnNewDocument',{source:`localStorage.setItem('agrifarma-farm-experience','light');window.__farmLongTasks=[];new PerformanceObserver(list=>window.__farmLongTasks.push(...list.getEntries().map(e=>e.duration))).observe({type:'longtask',buffered:true});`});
   await send('Page.navigate',{url});
   for(let i=0;i<150;i++){if(await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\")"))break;await delay(100);}
   if(!await evaluate("!!document.querySelector(\"nav[aria-label='Farm actions']\")")) throw new Error('Farm actions did not render.');
