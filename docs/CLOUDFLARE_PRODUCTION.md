@@ -15,6 +15,8 @@ artifact only after the workflow succeeds. The artifact contains `dist/` and
 The packaging step splits the optional Godot WebAssembly runtime into gzip parts
 under the Pages per-file limit. The browser streams and decompresses them during
 load. The main farm does not load that runtime until the 3D experience is opened.
+Devices reporting 4 GB of memory or less, data saver, and phones without a
+memory signal start in the lightweight farm. A saved player choice takes priority.
 The manifest records the content hashes needed for a Pages direct upload.
 
 ## Release and rollback
