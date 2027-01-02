@@ -1,0 +1,45 @@
+name: AgriFarma Pages release candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agrifarma-pages-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Build and verify
+        run: |
+          npm run build
+          npm test -- --maxWorkers=1 --no-file-parallelism
+          node scripts/check-hosting-artifact.mjs dist
+      - name: Prepare Pages package
+        run: node scripts/prepare-cloudflare-pages.mjs dist release-metadata
+      - name: Verify browser on Pages package
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM_PATH="$(command -v google-chrome || command -v chromium)"
+          export AGRI_WEB_ROOT=dist
+          npm run test:3d-rewards
+          npm run test:village-loop
+          node scripts/test-fresh-farm-progression.mjs dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agrifarma-pages-candidate
+          path: |
+            dist/
+            release-metadata/
+          include-hidden-files: false
+          if-no-files-found: error
+          retention-days: 7

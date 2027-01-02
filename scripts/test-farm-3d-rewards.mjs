@@ -49,7 +49,7 @@ const server = createServer((req,res) => {
   if (path === '/host.js') { res.writeHead(200, {'Content-Type':'text/javascript'}).end(bundle.outputFiles[0].contents); return; }
   const match = /^\/farm-game\/([a-zA-Z0-9_.-]+)$/.exec(path);
   if (!match) { res.writeHead(404).end(); return; }
-  const file = createReadStream(join(root,'public','farm-game',match[1]));
+  const file = createReadStream(join(process.env.AGRI_WEB_ROOT ? resolve(process.env.AGRI_WEB_ROOT) : join(root,'public'),'farm-game',match[1]));
   file.on('error',()=>{ if (!res.headersSent) res.writeHead(404); res.end(); });
   file.on('open',()=>{res.writeHead(200,{'Content-Type':mime[match[1].split('.').pop()] ?? 'application/octet-stream'});file.pipe(res);});
 });
