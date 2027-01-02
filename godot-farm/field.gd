@@ -19357,10 +19357,11 @@ func _add_next_level_card(rank: int) -> void:
 		if new_plots > 0:
 			stack.add_child(_catalog_label("New land available · %d %s" % [new_plots,"plot" if new_plots == 1 else "plots"]))
 
-func _open_engineering_lab() -> void:
+func _open_engineering_lab(report_text: String = "") -> void:
 	if not _open_panel("Engineering lab"): return
 	var stages := EngineeringLab.stages()
 	var index: int = career.engineering_values.size()
+	if not report_text.is_empty(): overlay_body.add_child(_catalog_label(report_text))
 	overlay_body.add_child(_catalog_label("Certificates · %d / %d" % [index,stages.size()]))
 	if index >= stages.size():
 		overlay_body.add_child(_catalog_label("All certificates earned. Battery tuning reduces simulated rover motion energy by 10%."))
@@ -19431,7 +19432,7 @@ func _open_engineering_lab() -> void:
 		career.save_game()
 		_close_workshop()
 		_refresh(note)
-		_open_engineering_lab()
+		_open_engineering_lab(line + " · " + note)
 	)
 	overlay_body.add_child(run)
 

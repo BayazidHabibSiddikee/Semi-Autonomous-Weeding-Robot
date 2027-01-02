@@ -73,7 +73,7 @@ export default defineConfig({
           // Cache the playable workspaces for first use offline. Engineering labs
           // and their large runtimes remain on demand.
           for (const name of ['FarmMarket','FarmStudio','FarmPath','BuildingDesigner','YardDecorEditor',
-            'RoverAssembler','RoverProgrammer','RoverLibrary']) {
+            'RoverAssembler','RoverProgrammer','RoverLibrary','EngineeringLab']) {
             const entry=Object.entries(manifest).find(([key,chunk])=>key===`src/components/${name}.tsx` ||
               new RegExp(`(?:^|/)${name}-[^/]+\\.js$`).test(chunk.file));
             if(!entry) throw new Error(`Missing offline farm workspace: ${name}`);
