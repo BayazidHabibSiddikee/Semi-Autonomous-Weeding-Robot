@@ -158,7 +158,7 @@ export function careerProgress(c:FarmCareer) {
   if(c.fleet_ids.length>0) events.rover=true;
   if(c.buildings.some(b=>b.kind==='workshop' && b.level>=2)) events.workshopUpgrade=true;
   if(c.buildings.some(b=>b.level>=2)) events.upgrade=true;
-  if((c.yard_expansions??0)>0) events.yard_expansion=true;
+  if(Number(c.yard_expansions??0)>0) events.yard_expansion=true;
   if(workshopLinked(c.buildings)) events.transfer=true;
   return {claimed:Math.max(0,Math.min(CAREER_STEPS.length,Math.floor(Number(stored?.claimed)||0))),events};
 }
