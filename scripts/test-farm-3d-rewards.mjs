@@ -2,7 +2,7 @@
 // Set CHROMIUM_PATH to a Chromium executable if "chromium" is not on PATH.
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -25,7 +25,7 @@ const bundle = await build({
   },
 });
 const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;width:1100px;height:800px}main{height:760px;display:flex;flex-direction:column}
+html,body,#root{margin:0;width:100vw;height:100dvh}main{height:100%;display:flex;flex-direction:column}h1{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
 main>div:last-of-type{position:relative;flex:1;min-height:360px}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}p,h1{margin:4px}
 </style></head><body><div id="root"></div><script>
 window.__rewardCalls=0;window.__rewardMode='earned';
@@ -61,7 +61,7 @@ async function inspect(mode) {
     '--headless','--no-sandbox','--disable-background-networking','--use-gl=angle',
     '--use-angle=swiftshader','--enable-unsafe-swiftshader','--remote-debugging-port=0',
     '--user-data-dir='+profile,'about:blank',
-  ], {stdio:['ignore','ignore','pipe']});
+  ], {stdio:['ignore','ignore','pipe'],detached:process.platform!=='win32'});
   let browserError = '';
   browser.stderr.on('data', chunk => { browserError = (browserError + chunk.toString()).slice(-2000); });
   browser.on('error', error => { browserError = error.message; });
@@ -69,6 +69,9 @@ async function inspect(mode) {
   try {
     let port;
     for(let i=0;i<150;i++){try{port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];break;}catch{await delay(100);}}
+    // Some distro Chromium wrappers report the ephemeral port on stderr but
+    // do not write DevToolsActivePort into the requested profile directory.
+    if(!port) port=browserError.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1];
     if(!port) throw Error('Chromium did not start: '+browserError);
     const target=await (await fetch('http://127.0.0.1:'+port+'/json/new?about:blank',{method:'PUT'})).json();
     ws=new WebSocket(target.webSocketDebuggerUrl);
@@ -111,6 +114,23 @@ async function inspect(mode) {
       throw Error('Hint bridge did not return '+expected+' in '+mode);
     };
     await close(); // New careers may show the region picker.
+    if(mode==='web' && process.env.AGRI_BROWSER_CAPTURE_DIR) {
+      const destination=resolve(process.env.AGRI_BROWSER_CAPTURE_DIR);
+      await mkdir(destination,{recursive:true});
+      const capture=async name=>{
+        const image=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false});
+        await writeFile(join(destination,name),Buffer.from(image.data,'base64'));
+      };
+      await capture('web-desktop.png');
+      for(const device of [{name:'web-mobile-landscape',width:844,height:390},{name:'web-mobile-portrait',width:460,height:800}]) {
+        await send('Emulation.setDeviceMetricsOverride',{width:device.width,height:device.height,deviceScaleFactor:1,mobile:true});
+        await delay(800);
+        await capture(device.name+'.png');
+      }
+      await send('Emulation.setDeviceMetricsOverride',{width:1100,height:850,deviceScaleFactor:1,mobile:false});
+      await delay(500);
+      console.log('CAPTURED Godot Web desktop and both mobile orientations');
+    }
     await hint();
     if(await calls()!==0) throw Error('Hint requested an ad before opt-in');
     await confirm();
@@ -136,10 +156,18 @@ async function inspect(mode) {
     if(await calls()!==3) throw Error('Earned hint requested another ad');
     console.log('PASS',mode,'one completed ad per hint; dismissal grants nothing');
   } finally {
-    ws?.close();browser.kill('SIGTERM');
-    await new Promise(resolve=>{if(browser.exitCode!==null || browser.signalCode!==null)resolve();else browser.once('exit',resolve);});
+    ws?.close();
+    const exited=new Promise(resolve=>{if(browser.exitCode!==null || browser.signalCode!==null)resolve();else browser.once('exit',resolve);});
+    try { process.kill(process.platform==='win32'?browser.pid:-browser.pid,'SIGTERM'); } catch {}
+    browser.kill('SIGTERM');
+    await Promise.race([exited,delay(2000)]);
+    if(browser.exitCode===null && browser.signalCode===null) {
+      try { process.kill(process.platform==='win32'?browser.pid:-browser.pid,'SIGKILL'); } catch {}
+      browser.kill('SIGKILL');
+      await Promise.race([exited,delay(1000)]);
+    }
     await rm(profile,{recursive:true,force:true,maxRetries:10,retryDelay:200});
   }
 }
 try { await inspect('web'); await inspect('native'); }
-finally { server.close(); }
+finally { await new Promise(resolve=>server.close(resolve)); }
