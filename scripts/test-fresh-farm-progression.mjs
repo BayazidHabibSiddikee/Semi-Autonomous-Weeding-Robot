@@ -404,27 +404,143 @@ try {
   }
   const certified=await reloadFarm();
   if(JSON.stringify(certified.engineering_lab)!==JSON.stringify([24,1,75,2])) throw Error('Engineering reload failed');
-  // Advance only the test fixture's rank to exercise later lab controls without
-  // grinding levels. The earlier journey earned its rover through the UI.
-  async function setFixtureRank(rank) {
-    const ok=await ev(`(()=>{const key='agrifarma-career-pending-v1',p=JSON.parse(localStorage.getItem(key)||'null');
-      if(!p?.data)return false;p.data.rank_floor=${JSON.stringify(rank)};localStorage.setItem(key,JSON.stringify(p));return true})()`);
-    if(!ok) throw Error('Career fixture missing');
-    await reloadFarm();
-    await tapAria('Menu','header [aria-label]');await requireTap('Engineering lab',true);
+  // Continue with the exact career earned above. No storage writes or synthetic ranks.
+  const milestones=[],lateActions=[];
+  async function touchControl(selector) {
+    const target=await ev("(()=>{const b=document.querySelector("+JSON.stringify(selector)+");if(!b||b.disabled)return null;"+
+      "b.scrollIntoView({block:'center',inline:'nearest'});const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;"+
+      "return b.contains(document.elementFromPoint(x,y))?{x,y,text:b.innerText.trim()}:null})()");
+    if(!target)throw Error('Control is hidden, covered or disabled: '+selector);
+    await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:target.x,y:target.y,id:1}]});
+    await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await delay(190);return target.text;
   }
-  await setFixtureRank(4);
+  async function earnUntil(stop,reason) {
+    for(let i=0;i<90;i++) {
+      const c=await getCareer();
+      if(stop(c))return c;
+      const text=await touchControl('[data-farm-panel="action"] button[data-gamepad-initial-focus]');
+      lateActions.push(text);
+      const after=await getCareer();
+      if(after.coins<0 || after.crates!==Object.values(after.crop_stock).reduce((a,x)=>a+x,0))
+        throw Error('Invalid farm accounts after '+text);
+      if(after.rank_floor>c.rank_floor) {
+        if(after.rank_floor!==c.rank_floor+1)throw Error('Rank skipped');
+        milestones.push({rank:after.rank_floor,sales:after.sales,day:after.day,coins:after.coins});
+        console.log('Earned level',milestones.at(-1));
+        if(after.rank_floor<=6 && !await tapPrefix('Open plot'))throw Error('No affordable level expansion at level '+after.rank_floor);
+        if(after.rank_floor===7)await tapAria('Dismiss','section[aria-label="Level rewards"] button');
+      }
+      if(JSON.stringify(after)===JSON.stringify(c))throw Error('No progress on '+text+' toward '+reason);
+    }
+    throw Error('Career stalled at '+reason+' after '+JSON.stringify(lateActions.slice(-12)));
+  }
+  const openLab=async()=>{await requireTap('Goals');await requireTap('Engineering lab',true);};
+  const backToFarm=async()=>{
+    if(await ev("!!document.querySelector('dialog[open]')")) await requireTap('Close',true);
+    await requireTap('Farm');
+  };
+  for(let n=0;n<9;n++) if(!await tapPrefix('Claim +'))break;
+  await earnUntil(c=>c.rank_floor===4,'ML validation');
+  await openLab();
+  await setLabValue(80);await requireTap('Run held-out test',true);
+  if((await getCareer()).engineering_lab.length!==4)throw Error('Held-out failure rewarded');
   await setLabValue(78);await requireTap('Run held-out test',true);
-  await setFixtureRank(5);
+  await backToFarm();
+  await earnUntil(c=>c.rank_floor===5,'Sensor fusion');
+  await openLab();
   await setLabValue(35);await requireTap('Run held-out test',true);
   await setLabValue(2);await requireTap('Run test',true);
   const advanced=await getCareer();
   if(JSON.stringify(advanced.engineering_lab)!==JSON.stringify([24,1,75,2,78,35,2]))
     throw Error('Advanced engineering certificates did not save');
-  await setFixtureRank(6);
+  await backToFarm();
+  await earnUntil(c=>c.rank_floor===6,'Fleet planning');
+  await openLab();
   if(!await ev("document.querySelector('dialog[open]')?.innerText.includes('Deploy two rovers')"))
     throw Error('Fleet deployment requirement missing');
-  evidence.engineering={certificates:7,reloaded:true,advancedRanksFixture:true,fleetGate:true};
+  await backToFarm();
+  const preBuild=await getCareer();
+  await requireTap('Create');await requireTap('Design a rover',true);
+  await requireTap('Harvest crops',true);await requireTap('Customize rover',true);
+  await requireTap('Sensor',true);await requireTap('Lidar',true);
+  const named=await ev("(()=>{const i=[...document.querySelectorAll('dialog[open] input')].find(x=>x.closest('label')?.innerText.includes('Rover name'));if(!i)return false;i.focus();i.select();return true})()");
+  if(!named)throw Error('Custom rover name missing');
+  await send('Input.insertText',{text:'Orchard Scout'});await delay(150);
+  const buildButton=await tapPrefix('Build & program',true);
+  if(!buildButton)throw Error('Lidar harvester was not buildable');
+  const partPrice=Number(buildButton.match(/(\d+) coins/)?.[1]);
+  await requireTap('Check & deploy',true);
+  for(let i=0;i<100;i++){
+    const c=await getCareer();
+    if(c.fleet_ids.length===2)break;
+    if(c.designs.some(d=>d.name==='Orchard Scout'&&d.verification_method==='bench'))await tapPrefix('Deploy to farm',true);
+    await delay(100);
+  }
+  const fleet=await getCareer(),scout=fleet.designs.find(d=>d.name==='Orchard Scout');
+  if(!scout || fleet.fleet_ids.length!==2 || !fleet.fleet_ids.includes(scout.id) || preBuild.coins-fleet.coins!==partPrice ||
+    !scout.assembly.some(p=>p.category==='sensor'&&p.choice===1) || !scout.assembly.some(p=>p.category==='tool'&&p.choice===1))
+    throw Error('Custom lidar rover or parts debit failed: '+JSON.stringify({partPrice,coins:fleet.coins,scout}));
+  await backToFarm();await openLab();
+  await setLabValue(2);await requireTap('Run test',true);
+  const full=await reloadFarm();
+  if(JSON.stringify(full.engineering_lab)!==JSON.stringify([24,1,75,2,78,35,2,2]) || full.coins!==fleet.coins+55)
+    throw Error('Fleet certificate or payout did not persist');
+  const ripe=await earnUntil(c=>c.plots.includes('ripe'),'Precision picking');
+  await saveShot('field-before-scan-portrait.png');
+  await requireTap('Precision harvest');await requireTap('Camera + lidar',true);
+  const scan=await ev("document.querySelector('[data-field-scan=fusion]')?.innerText");
+  if(!scan)throw Error('Sensor fusion report not rendered');
+  const harvestButton=await ev("document.querySelector('button[data-precision-pick]')?.innerText");
+  const pickedCount=Number(harvestButton?.match(/Pick (\d+) crates/)?.[1]);
+  const bonus=Number(harvestButton?.match(/[+](\d+)/)?.[1]);
+  if(!pickedCount || bonus!==ripe.plots.filter(p=>p==='ripe').length)throw Error('Missing harvest estimate: '+scan);
+  await saveShot('precision-scan-portrait.png');
+  await send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true});await delay(300);
+  await ev("document.querySelector('[data-precision-pick]').scrollIntoView({block:'end'})");
+  await saveShot('precision-scan-landscape.png');
+  await touchControl('button[data-precision-pick]');
+  await saveShot('precision-route-landscape.png');
+  const harvestSaved=await reloadFarm();
+  const fuel=ripe.coins-harvestSaved.coins,energy=(ripe.fleet_energy?.[scout.id]??100)-harvestSaved.fleet_energy?.[scout.id];
+  if(harvestSaved.crates!==ripe.crates+pickedCount || harvestSaved.sales!==ripe.sales || harvestSaved.plots.includes('ripe') ||
+     energy<=0 || !Number.isFinite(energy) || fuel<1 || harvestSaved.crates!==Object.values(harvestSaved.crop_stock).reduce((a,x)=>a+x,0))
+    throw Error('Precision harvest accounts failed: '+JSON.stringify({fuel,energy,pickedCount,crates:harvestSaved.crates}));
+  evidence.engineering={certificates:8,reloaded:true,advancedRanksFixture:false,fleetGate:true,heldOutRejected:true};
+  evidence.precision={rover:scout.name,partPrice,scan,pickedCount,bonus,energy,fuel,harvestReloaded:true};
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await delay(250);
+  await earnUntil(c=>c.crates===0,'Sell precision harvest');
+  const beforeOrder=await getCareer();
+  await requireTap('Create');
+  await requireTap('Open design',true);
+  await requireTap('Start production',true);
+  await backToFarm();
+  const manufactured=await reloadFarm(),copy=manufactured.production_order;
+  if(copy?.name!==scout.name || manufactured.coins!==beforeOrder.coins-copy.cost || copy.price<=copy.cost)
+    throw Error('Copy order or debit failed '+JSON.stringify(copy));
+  const clock=()=>ev("Number(document.querySelector('[data-rover-seconds]')?.dataset.roverSeconds)");
+  const from=await clock();await delay(1200);const to=await clock();
+  if(!(from>to && to>0))throw Error('Rover countdown stalled');
+  await saveShot('manufacturing-rover.png');
+  await advance();
+  const beforeCollect=await getCareer();
+  await requireTap('Collect rover sale');
+  const paid=await reloadFarm();
+  if(paid.coins!==beforeCollect.coins+copy.price || paid.production_order?.name || paid.fleet_ids.length!==2 ||
+    paid.product_receipts?.[0]?.name!==scout.name || await tapPrefix('Collect rover sale'))
+    throw Error('Rover copy sale failed or paid twice');
+  evidence.roverSale={name:copy.name,cost:copy.cost,price:copy.price,tax:copy.tax,countdown:[from,to],orderAndSaleReloaded:true};
+  const finalFarm=await earnUntil(c=>c.rank_floor===7,'Final farm rank');
+  const savedFinal=await reloadFarm();
+  if(finalFarm.coins!==savedFinal.coins || savedFinal.rank_floor!==7 || savedFinal.sales<127 || savedFinal.fleet_ids.length!==2)
+    throw Error('Final career did not persist');
+  await saveShot('level-seven-portrait.png');
+  const finalLayouts=[await fieldVisibility()];
+  await send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true});await delay(300);
+  await saveShot('level-seven-landscape.png');finalLayouts.push(await fieldVisibility());
+  evidence.advancedCareer={milestones,finalLayouts,actions:lateActions,coins:savedFinal.coins,sales:savedFinal.sales,day:savedFinal.day,
+    level:savedFinal.rank_floor,openPlots:savedFinal.plots.filter(p=>p!=='locked').length,deployed:savedFinal.fleet_ids.length};
+  console.log('Earned career',JSON.stringify({milestones,engineering:evidence.engineering,precision:evidence.precision,sale:evidence.roverSale}));
   await writeFile(join(evidenceDir,'fresh-journey-metrics.json'),JSON.stringify(evidence,null,2)+'\n');
   console.log(JSON.stringify({result:'passed',tool:evidence.tool,level:career.rank_floor,sales:career.sales,coins:career.coins,
     openPlots,workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,

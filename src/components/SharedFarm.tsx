@@ -35,7 +35,7 @@ import { FarmGamepadNavigator } from './FarmGamepadNavigator';
 import { yardCenter, yardMapPosition, mapYardPosition, yardHalf, yardValid, yardPositions, nearestYard, nextYardSpot, linkedYard, snapYard, snapClearYard, yardPartnerNeighbor, yardPartnerKind, fieldServiceRoutes, yardActiveLinks, placementRouteBenefit, type YardPoint } from '../game/farmYard';
 import { GUIDE_STEPS, guideStage, guideTarget } from '../game/farmGuide';
 import { isRoverPart, layoutIssue, layoutReady, starterLayout } from '../game/roverLayout';
-import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, needsStarterSeeds, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement, ROVER_BATTERY_CAPACITY, roverEnergy,
+import { buildingImpact, applyFarmAction, buildingEditQuote, builderCapacity, nextBuilderQuote, buildersAvailable, holdingHarvest, needsStarterSeeds, seedQuote, cropForPlot, forecastCropDay, BUILDINGS, BUILD_EFFECTS, upgradeQuote, projectQuote, CROPS, level, LEVELS, PLOT_COSTS, PLOT_LEVELS, REGIONS, regionRates, canChooseRegion, careerStep, CAREER_STEPS, blendBatchSettlement, ROVER_BATTERY_CAPACITY, roverEnergy,
   readShared, resolveShared, sale, upkeep, weather, writeShared, finishProjects, delivery, deliveryOffer, deliveryReady, holdingDelivery, workPlan, tendQuote, roverCanWork, roverWorkQuote, farmExpenses, landUnits, matchesBlendRequest, blendRequestSale, activeRoverOrder, roverProductionQuote,
   type BlendRecipe, type BuildingKind, type FarmAction, type FarmCareer, type FarmWork } from '../game/sharedFarm';
 
@@ -54,6 +54,13 @@ const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#2038
 const primary = button + ' !bg-[#edc45e]';
 const panel = 'rounded-2xl border border-[#c3d0ab] bg-[#f5f0dc] p-4 text-[#203829]';
 const nice = (s: string) => s[0].toUpperCase()+s.slice(1);
+function RoverSaleControl({deadline,disabled,onCollect}: {deadline:number;disabled:boolean;onCollect:()=>void}) {
+  const ft=useFarmText(), now=useDeadlineClock(deadline);
+  const seconds=Math.max(0,Math.ceil((deadline-Math.max(now,Date.now()))/1000));
+  return <button className={primary} disabled={disabled || seconds>0} onClick={onCollect} data-rover-seconds={seconds}>
+    {seconds>0?`${ft('In production')} · ${seconds}s`:ft('Collect rover sale')}
+  </button>;
+}
 function ReadyProduction({career,disabled,onCollect,onStore,onBuyer,onOrders}: {
   career:FarmCareer;disabled:boolean;onCollect:(index:number)=>void;onStore:(index:number)=>void;onBuyer:(index:number)=>void;onOrders:()=>void;
 }) {
@@ -1080,10 +1087,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
       ['sell','marketSell','deliver'].includes(action.type)?'silo':null;
     const rewardBuilding=earned>0 && rewardKind?c.buildings.find(b=>b.level>0 && b.kind===rewardKind):undefined;
     const reward=earned>0?{coins:earned,plot:selected,slot:rewardBuilding?.slot}:undefined;
-    const route=action.type==='roverWork' && plots.length
-      ? {id:action.id,work:action.work,indices:plots.map(p=>p.index)} : undefined;
+    const route:RoverRoute|undefined=(action.type==='roverWork' || action.type==='precisionHarvest') && plots.length
+      ? {id:action.id,work:action.type==='precisionHarvest'?'harvest':action.work,indices:plots.map(p=>p.index)} : undefined;
     if(plots.length || buildings.length || reward) setFeedback({serial:++feedbackSerial.current,plots:plots.slice(0,5),buildings,reward,route});
-    if(route) setReadyRoverId(null);
+    if(route) {setReadyRoverId(null);setSheet(null);}
     setSave(readShared());
     if(action.type==='level') {
       setLevelReveal(level(result.data));
@@ -1515,12 +1522,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
               roverSaleReceipt ? <p className="text-sm">+{roverSaleReceipt.price} {ft('coins')}</p>:
               readyRoverQuote && <p className="text-sm">{ft('Produce for sale')} · {readyRoverQuote.cost} → {readyRoverQuote.price} {ft('coins')}</p>}
           </div>
-          {roverOrder ? <button className={primary} disabled={save.conflict || !save.available || roverOrder.ready_at>Date.now()/1000}
-            onClick={collectRoverSale}>
-            {roverOrder.ready_at>Date.now()/1000
-              ?`${ft('In production')} · ${Math.max(1,Math.ceil((roverOrder.ready_at-Date.now()/1000)/60))}m`
-              :ft('Collect rover sale')}
-          </button> : roverSaleReceipt ? <button className={button} onClick={()=>setRoverSaleReceipt(null)}>{ft('Dismiss')}</button> :
+          {roverOrder ? <RoverSaleControl deadline={roverOrder.ready_at*1000} disabled={save.conflict || !save.available} onCollect={collectRoverSale}/>
+            : roverSaleReceipt ? <button className={button} onClick={()=>setRoverSaleReceipt(null)}>{ft('Dismiss')}</button> :
             readyRover && readyRoverQuote && <>
               <button className={button} onClick={()=>{setLibraryId(readyRover.id);setSheet('library');}}>{ft('Review design')}</button>
               <button className="min-h-11 min-w-11 font-bold" aria-label={ft('Dismiss')} onClick={()=>setReadyRoverId(null)}>×</button>
@@ -2152,6 +2155,10 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             {' · '}{dayForecast.cost} {ft('coins upkeep')}{dayForecast.shortfall>0 && <> · {dayForecast.shortfall} {ft('added to debt')}</>}
             {dayForecast.needsWater>0 && <> · {dayForecast.needsWater} {ft('plots need water')}</>}
           </p>}
+        {((c.engineering_lab?.length??0)>=5 && c.plots.includes('ripe') || holdingHarvest(c)) &&
+          <button className="mt-1 min-h-11 rounded-xl bg-[#dce8bc] px-3 text-sm font-bold" onClick={()=>setSheet('engineering')}>
+            {ft('Precision harvest')} · {ft(holdingHarvest(c)?'Auto-pick paused':'Scan for extra crates')}
+          </button>}
         {dispatch && <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
           <span className="text-[#536444]">{c.designs.find(d=>d.id===dispatch.id)?.name ?? 'Rover'} · {ft(nice(currentWork!))} · {dispatch.quote.indices.length} {ft('plots')} · {ft('Simulation battery')} {roverEnergy(c,dispatch.id)}/{ROVER_BATTERY_CAPACITY} · {dispatch.quote.energyCost} {ft('battery units')} · {dispatch.quote.fuelCost} {ft('fuel coins')}{dispatch.quote.seedCost>0 && <> · {dispatch.quote.seedCost} {ft('seed coins')}</>}</span>
           <button className="font-bold underline" disabled={disabled} onClick={()=>act(action)}>{ft('Work manually')}</button>

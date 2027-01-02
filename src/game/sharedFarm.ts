@@ -1,5 +1,5 @@
 import rules from '../../godot-farm/farm_rules.json';
-import { evaluateLab, labAccess, labCompleted, ENGINEERING_STAGES } from './engineeringLab';
+import { evaluateLab, labAccess, labCompleted, ENGINEERING_STAGES, simulatedFieldScan } from './engineeringLab';
 import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, roverJobOrder, type RoverPart } from './roverLayout';
 import { fieldServiceRoutes, nearestYard, snapYard, workshopLinked, yardValid, decorValid, isYardDecor, YARD_DECOR, DECOR_LIMIT,
   type YardPoint, type YardDecorItem } from './farmYard';
@@ -59,6 +59,8 @@ export const TOOL_HANDLES=['Bamboo','Ash'] as const;
 export type ToolDesign={name:string;head:typeof TOOL_HEADS[number];handle:typeof TOOL_HANDLES[number]};
 export type FarmCareer = {
   engineering_lab?: number[];
+  precision_hold?: boolean;
+  auto_replant?: boolean;
   tool_design?:ToolDesign;
   tool_order?:{design:ToolDesign;day:number;readyAt:number};
   tools_sold?:number;
@@ -242,7 +244,7 @@ function growPlot(state:string,remaining:number,conditions:number,irrigation:num
 }
 export function forecastCropDay(c:FarmCareer) {
   const conditions=weather(c,c.day+1), irrigation=buildingLevel(c,'irrigation');
-  const autoHarvest=buildingLevel(c,'harvest')>=2;
+  const autoHarvest=buildingLevel(c,'harvest')>=2 && !holdingHarvest(c);
   let ripe=0,needsWater=0,rainWatered=0,collected=0;
   c.plots.forEach((state,i)=>{
     const next=growPlot(state,c.growth_left[i],conditions,irrigation).state;
@@ -469,7 +471,10 @@ function validTool(d:ToolDesign) {
   return typeof d?.name==='string' && !!d.name.trim() && d.name.length<=24 &&
     TOOL_HEADS.includes(d.head) && TOOL_HANDLES.includes(d.handle);
 }
+export type ScanMode='camera'|'fusion';
 export type FarmAction = {type:'makeTool';design:ToolDesign} | {type:'sellTool'} |
+  {type:'precisionHarvest';id:number;mode:ScanMode;indices:number[];reviewed?:boolean} |
+  {type:'holdHarvest';enabled:boolean} |
   { type: 'plant' | 'water' | 'harvest' | 'expand' | 'cropDefault'; index: number } |
   { type:'collectBuilding'; slot:number } | { type:'hireBuilder' } |
   { type:'careerClaim' } |
@@ -608,18 +613,55 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:nu
   return {indices,seedCost,fuelCost,seconds:Math.ceil(seconds*indices.length),
     energyCost,reason};
 }
+function harvestBonus(farm:FarmCareer) {
+  const active=farm.buildings.filter(b=>b.level>0);
+  const sheds=active.filter(b=>b.kind==='harvest');
+  const parts=active.flatMap(b=>b.modules??[]).filter(m=>m==='tank'||m==='conveyor').length;
+  return Number(sheds.some(b=>b.level>=3))+Math.max(0,sheds.length-1)+Math.min(3,parts);
+}
+
+/** Holding crops pauses only automated harvesting. Manual work always remains available. */
+export function holdingHarvest(c:FarmCareer) {
+  return c.precision_hold===true && labCompleted(c.engineering_lab).length>=5 &&
+    c.fleet_ids.some(id=>roverCanWork(c,id,'harvest'));
+}
+
+/** The scanner reads a synthetic field. Only verified deployed parts can act on it. */
+export function precisionHarvestQuote(c:FarmCareer,id:number,mode:ScanMode) {
+  const values=labCompleted(c.engineering_lab), fusion=mode==='fusion';
+  const threshold=fusion?75:values[4]??100;
+  const scan=simulatedFieldScan(c.plots,threshold,fusion?values[5]:undefined,c.day);
+  const candidates=scan.detected.map(n=>n-1).filter(i=>c.plots[i]==='ripe');
+  const sensor=(choice:number)=>c.fleet_ids.some(r=>deployedRover(c,r)?.assembly
+    .some(p=>p.category==='sensor' && p.choice===choice));
+  const equipment=!roverCanWork(c,id,'harvest') ? 'Deploy a rover with a harvest claw.' :
+    !sensor(0) ? 'Deploy a camera on this rover or a teammate.' :
+    fusion && !sensor(1) ? 'Add lidar to your deployed fleet for fusion.' : '';
+  const gate=mode!=='camera' && !fusion ? 'Choose a scan mode.' :
+    values.length<(fusion?6:5) ? 'Earn the matching engineering certificate first.' :
+    equipment ? equipment :
+    !scan.targets ? 'Water crops and advance the day to ripen them.' :
+    !candidates.length ? 'No ripe plots detected. Harvest by hand or scan another day.' : '';
+  const route=roverWorkQuote(c,id,'harvest',gate?[]:candidates);
+  const bonus=route.indices.length;
+  const crates=route.indices.reduce((n,i)=>n+rules.yield_units[i],0)+bonus*(1+harvestBonus(c));
+  // A 3D save may have automatic replanting enabled. Reserve fuel before pricing seeds.
+  const replant:number[]=[];
+  let seedCost=0;
+  if(c.auto_replant) for(const i of route.indices) {
+    const cost=seedQuote(c,i)?.cost??Infinity;
+    if(route.fuelCost+seedCost+cost<=c.coins) {seedCost+=cost;replant.push(i);}
+  }
+  return {...route,scan,threshold,bonus,crates,replant,seedCost,needsReview:scan.falseAlarms>0 && values.length<7,
+    needsEquipment:!!equipment,reason:gate || route.reason};
+}
+
 /** Compare a finished design with the current farm using the same rules as play. */
 export function buildingImpact(c:FarmCareer,kind:BuildingKind,modules:string[],slot?:number):string[] {
   if(!validModules(kind,modules)) return [];
   const current=slot===undefined?undefined:c.buildings.find(b=>b.slot===slot);
   const design:Building={kind,slot:slot??-1,rotation:current?.rotation??0,position:current?.position,level:current?.level||1,paint:'original',modules};
   const next={...c,buildings:[...c.buildings.filter(b=>b!==current),design]};
-  const harvestBonus=(farm:FarmCareer)=>{
-    const active=farm.buildings.filter(b=>b.level>0);
-    const sheds=active.filter(b=>b.kind==='harvest');
-    const parts=active.flatMap(b=>b.modules??[]).filter(m=>m==='tank'||m==='conveyor').length;
-    return Number(sheds.some(b=>b.level>=3))+Math.max(0,sheds.length-1)+Math.min(3,parts);
-  };
   const effects:string[]=[];
   if(kind==='nursery') {
     const before=seedDiscount(c), after=seedDiscount(next);
@@ -825,6 +867,32 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       c.product_receipts=[{...receipt,day:c.day},...receipts].slice(0,8);
       c.production_order={};
       message=`Sold ${order.quantity} × ${order.name} for ${order.price} coins.`; break;
+    }
+    case 'holdHarvest': {
+      c.precision_hold=action.enabled;
+      if(action.enabled && !holdingHarvest(c)) return fail('Certify your scanner and deploy a harvester first.');
+      message=action.enabled?'Ripe crops reserved for scanning.':'Automatic harvesting resumed.'; break;
+    }
+    case 'precisionHarvest': {
+      const plan=precisionHarvestQuote(c,action.id,action.mode);
+      if(plan.reason) return fail(plan.reason);
+      if(plan.needsReview && !action.reviewed) return fail('Review the false alarms before dispatch.');
+      if(!Array.isArray(action.indices) || plan.indices.length!==action.indices.length ||
+        plan.indices.some((index,n)=>index!==action.indices[n])) return fail('The route changed. Scan again.');
+      const result=applyFarmAction(c,{type:'roverWork',id:action.id,work:'harvest',indices:plan.indices});
+      if(!result.changed) return fail(result.message);
+      for(const index of plan.indices) {
+        const crop=String(c.plot_crops[index]);
+        result.data.crop_stock[crop]++; result.data.crates++;
+      }
+      Object.assign(c,result.data);
+      for(const index of plan.replant) {
+        const planted=applyFarmAction(c,{type:'plant',index});
+        if(!planted.changed) return fail(planted.message);
+        Object.assign(c,planted.data);
+      }
+      message=`Precision harvest · ${plan.crates} crates (+${plan.bonus} bonus) · ${plan.energyCost} battery · ${plan.fuelCost} coins fuel.`+
+        (plan.seedCost?` Replanted for ${plan.seedCost} coins.`:''); break;
     }
     case 'roverWork': {
       if (!['plant','water','harvest'].includes(action.work) || !roverCanWork(c,action.id,action.work))
@@ -1064,9 +1132,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'harvest': {
       if (c.plots[i] !== 'ripe') return fail('Wait for the crop to ripen.');
       const crop = String(c.plot_crops[i]);
-      const harvests = c.buildings.filter(b => b.kind === 'harvest' && b.level > 0).length;
-      const modules = c.buildings.filter(b => b.level > 0).flatMap(b => b.modules ?? []).filter(m => m === 'tank' || m === 'conveyor').length;
-      const amount = rules.yield_units[i] + Number(buildingLevel(c,'harvest') >= 3) + Math.max(0,harvests-1) + Math.min(3,modules);
+      const amount = rules.yield_units[i] + harvestBonus(c);
       c.crop_stock[crop] = (c.crop_stock[crop] ?? 0) + amount; c.crates += amount;
       c.plots[i] = 'empty'; c.growth_left[i] = 0; lesson(3); message = 'Harvest stored.'; break;
     }
@@ -1092,10 +1158,11 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
       if (delivery && typeof delivery.due === 'number' && c.day > delivery.due) {
         c.crop_delivery = {}; c.delivery_next_day = c.day;
       }
+      const reserveHarvest=holdingHarvest(c);
       for (let n = 0; n < 12; n++) {
         const next=growPlot(c.plots[n],c.growth_left[n],w,buildingLevel(c,'irrigation'));
         c.plots[n]=next.state;c.growth_left[n]=next.remaining;
-        if (c.plots[n] === 'ripe' && buildingLevel(c,'harvest') >= 2) {
+        if (!reserveHarvest && c.plots[n] === 'ripe' && buildingLevel(c,'harvest') >= 2) {
           const result = applyFarmAction(c,{type:'harvest',index:n}); Object.assign(c,result.data);
         }
       }
@@ -1122,6 +1189,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
         // An explicit Work block opts this rover into daily dispatch.
         if(!rover?.program.includes('work')) continue;
         for(const work of rover.jobOrder) {
+          if(work==='harvest' && reserveHarvest) continue;
           const plan=roverWorkQuote(c,id,work,eligible[work]);
           if(!plan.indices.length) continue;
           const result=applyFarmAction(c,{type:'roverWork',id,work,indices:eligible[work]});

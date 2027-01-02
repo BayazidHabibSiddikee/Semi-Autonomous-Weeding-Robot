@@ -95,14 +95,16 @@ export function labAccess(completed: number, level: number, deployed: number): s
 }
 
 /** Synthetic scores for the current field, not predictions from a real model. */
-export function simulatedFieldScan(plots: string[], threshold: number, cameraWeight?: number) {
+export function simulatedFieldScan(plots: string[], threshold: number, cameraWeight?: number, day=1) {
   const positive = [94,86,79,72], negative = [76,61,41,20];
   const detected: number[] = [];
   let targets=0, hits=0, falseAlarms=0;
   plots.forEach((state,i) => {
     if (state === 'locked') return;
-    const ripe=state === 'ripe', score=(ripe ? positive : negative)[i%4];
-    const lidar=(ripe ? [88,91,83,77] : [64,58,39,18])[i%4];
+    // Vary the sight line each day so a missed plot is never permanently blind.
+    const sample=(i+day-1)%4;
+    const ripe=state === 'ripe', score=(ripe ? positive : negative)[sample];
+    const lidar=(ripe ? [88,91,83,77] : [64,58,39,18])[sample];
     const fused=cameraWeight===undefined?score:(score*cameraWeight+lidar*(100-cameraWeight))/100;
     if (ripe) targets++;
     if (fused < threshold) return;
