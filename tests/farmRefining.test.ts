@@ -4,6 +4,22 @@ import { applyFarmAction, careerProgress, finishProjects, freshFarm, readShared,
 afterEach(()=>vi.unstubAllGlobals());
 
 describe('farm production chains and saves',()=>{
+  it('collects Godot completions once and preserves yard goals on the next edit',()=>{
+    const original={...freshFarm(),rank_floor:4,ready_project_slots:[0],
+      buildings:[{kind:'workshop',slot:0,rotation:0,level:2,paint:'original'}],
+      career_milestones:{claimed:6,events:{transfer:true,layout:true,yard_expansion:true,upgrade:true}}};
+    const values=new Map([['agrifarma-career-snapshot-v1',JSON.stringify(original)]]);
+    vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,
+      setItem:(key:string,value:string)=>values.set(key,value)});
+    const opened=readShared();
+    const collected=applyFarmAction(opened.data,{type:'collectBuilding',slot:0});
+    expect(collected.changed).toBe(true);
+    expect(writeShared(opened,collected.data)).toBe(true);
+    const restored=readShared().data;
+    expect(restored.career_milestones).toMatchObject(original.career_milestones);
+    expect(restored.ready_project_slots).toBeUndefined();
+    expect(applyFarmAction(restored,{type:'collectBuilding',slot:0}).changed).toBe(false);
+  });
   it('upgrades, refines a stored batch once, persists the queue and sells it',()=>{
     let farm:FarmCareer={...freshFarm(),rank_floor:4,coins:500,crates:4,crop_stock:{'0':2,'1':2}};
     const act=(action:FarmAction)=>{const result=applyFarmAction(farm,action);expect(result.changed,result.message).toBe(true);farm=result.data;};

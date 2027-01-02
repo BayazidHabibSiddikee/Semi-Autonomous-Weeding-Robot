@@ -99,8 +99,13 @@ const CAREER_STEPS := [
 	{"id":"workshop","title":"Open a produce workshop","detail":"Build a workshop in your yard and let construction finish.","reward":20,"action":"workshop"},
 	{"id":"custom","title":"Build your own structure","detail":"Design a building with at least one fitted part and place it in the yard.","reward":20,"action":"build"},
 	{"id":"product","title":"Sell your own product","detail":"Make a product in the workshop and sell a batch.","reward":30,"action":"blend"},
-	{"id":"rover","title":"Deploy your own rover","detail":"Assemble a rover, drive it in the studio and deploy it to the farm.","reward":40,"action":"rover"}
+	{"id":"rover","title":"Deploy your own rover","detail":"Assemble a rover, drive it in the studio and deploy it to the farm.","reward":40,"action":"rover"},
+	{"id":"workshopUpgrade","title":"Upgrade the workshop","detail":"Reach farm level 3 and upgrade a produce workshop to level 2.","reward":45,"action":"workshop"},
+	{"id":"refine","title":"Refine a finished batch","detail":"Store a fresh blend and refine it at a level 2 workshop.","reward":35,"action":"blend"},
+	{"id":"refinedSale","title":"Sell a refined batch","detail":"Collect your dried batch and sell or deliver it.","reward":40,"action":"blend"},
+	{"id":"roverWork","title":"Put your rover to work","detail":"Send a deployed rover to plant, water or harvest a plot.","reward":45,"action":"rover"}
 ]
+var product_batches_sold := 0
 var career_claimed := 0
 var career_events: Dictionary = {}
 var engineering_values: Array = []
@@ -969,7 +974,16 @@ func advance_day() -> String:
 	daily_harvested = 0
 	daily_created = 0
 	daily_claimed.clear()
-	var product_note := ""
+	# A day of farm work also advances paid workshop orders.
+	var workshop_now := Time.get_unix_time_from_system()
+	for job in blend_jobs:
+		job.ready_at = minf(float(job.ready_at), workshop_now)
+	if not production_order.is_empty():
+		production_order.ready_at = minf(float(production_order.get("ready_at",workshop_now)), workshop_now)
+	var tool_order: Variant = browser_records.get("tool_order")
+	if tool_order is Dictionary and tool_order.has("readyAt"):
+		tool_order.readyAt = mini(int(tool_order.readyAt),floori(workshop_now*1000.0))
+	var product_note := " Workshop orders are ready to collect." if not blend_jobs.is_empty() or not production_order.is_empty() else ""
 	var collected := 0
 	var replant_spent := 0
 	var dried := 0
@@ -1111,6 +1125,8 @@ func _run_rover_shift() -> Dictionary:
 				performed += int(amount)
 			if performed == 0:
 				report.reason = "No matching plots."
+	if count > 0:
+		career_events["roverWork"] = true
 	last_rover_shift = {"day":day,"rovers":reports} if not reports.is_empty() else {}
 	return {"count":count,"fuel":fuel,"replant":replant,"blocked":blocked,"paused":paused}
 
@@ -1748,7 +1764,7 @@ func make_blend(title: String, mix: Array, pack: String = "standard", label: Str
 		debt -= int(sale.repayment)
 		sales += int(quote.units)
 		lesson_event("sell")
-		career_events["product"] = true
+		_record_batch_sale()
 		lesson_event("sell_product")
 		return "Made and sold %s · +%d coins." % [name_value,int(sale.net)]
 	blend_lots.append({"name":name_value,"mix":mix.duplicate(),"pack":pack,"label":blend_label,"process":process,"units":int(quote.units),
@@ -1872,7 +1888,7 @@ func collect_blend(index: int, sell_now: bool = false) -> String:
 			debt -= int(sale.repayment)
 			sales += int(lot.units)
 			received += int(sale.net)
-			career_events["product"] = true
+			_record_batch_sale(lot)
 			lesson_event("sell_product")
 			lesson_event("sell")
 		else:
@@ -1905,11 +1921,63 @@ func deliver_ready_blend(index: int) -> String:
 		sales += int(lot.units)
 		received += int(quote.net)
 	blend_request_day = day
-	career_events["product"] = true
+	_record_batch_sale(lot,count)
 	lesson_event("sell_product")
 	lesson_event("sell")
 	blend_jobs.remove_at(index)
 	return "Delivered %s · +%d coins%s." % [lot.name,received," (other batches sold at market price)" if count > 1 else ""]
+
+func _record_batch_sale(lot: Dictionary = {}, count: int = 1) -> void:
+	product_batches_sold += count
+	career_events["product"] = true
+	if bool(lot.get("refined",false)):
+		career_events["refinedSale"] = true
+
+## The price follows the stored lot, including any branding already paid for.
+func refine_quote(index: int, preferred: int = -1) -> Dictionary:
+	if index < 0 or index >= blend_lots.size():
+		return {}
+	var lot: Dictionary = blend_lots[index]
+	if str(lot.get("process","fresh")) != "fresh" or bool(lot.get("refined",false)):
+		return {}
+	var slot := -1
+	for building in buildings:
+		if building.kind != "workshop" or int(building.level) < 2:
+			continue
+		var candidate := int(building.slot)
+		if preferred >= 0 and preferred != candidate:
+			continue
+		slot = candidate
+		if workshop_job_count(slot) < 3:
+			break
+	if slot < 0:
+		return {}
+	var fee := int(lot.units)*2
+	var gross := ceili(int(lot.gross)*1.3)
+	var before := settle_sale(int(lot.gross),int(lot.units))
+	var after := settle_sale(gross,int(lot.units))
+	return {"fee":fee,"gross":gross,"slot":slot,"seconds":10+int(lot.units)*4,
+		"extra":int(after.net)-int(before.net)-fee,"available":coins >= fee and workshop_job_count(slot) < 3}
+
+func refine_blend(index: int, preferred: int = -1) -> String:
+	var quote := refine_quote(index,preferred)
+	if quote.is_empty() or not bool(quote.available):
+		return "Choose a fresh batch, a level 2 workshop and an available queue slot."
+	var lot: Dictionary = blend_lots.pop_at(index)
+	var start := Time.get_unix_time_from_system()
+	for job in blend_jobs:
+		if int(job.workshop_slot) == int(quote.slot):
+			start = maxf(start,float(job.ready_at))
+	coins -= int(quote.fee)
+	lot.process = "dried"
+	lot.refined = true
+	lot.gross = int(quote.gross)
+	lot.fee = int(lot.get("fee",0))+int(quote.fee)
+	lot.workshop_slot = int(quote.slot)
+	blend_jobs.append({"lot":lot,"count":1,"ready_at":start+int(quote.seconds),"workshop_slot":quote.slot})
+	career_events["refine"] = true
+	daily_created += 1
+	return "Refining %s · %d seconds" % [lot.name,quote.seconds]
 
 func sell_blend(index: int) -> String:
 	if index < 0 or index >= blend_lots.size():
@@ -1920,7 +1988,7 @@ func sell_blend(index: int) -> String:
 	debt -= int(quote.repayment)
 	sales += int(lot.units)
 	lesson_event("sell")
-	career_events["product"] = true
+	_record_batch_sale(lot)
 	lesson_event("sell_product")
 	blend_lots.remove_at(index)
 	return "Sold %s for %d coins after tax and debt." % [lot.name,quote.net]
@@ -1972,7 +2040,7 @@ func deliver_blend(index: int) -> String:
 	debt -= int(quote.repayment)
 	sales += int(lot.units)
 	blend_request_day = day
-	career_events["product"] = true
+	_record_batch_sale(lot)
 	lesson_event("sell_product")
 	blend_lots.remove_at(index)
 	lesson_event("sell")
@@ -2784,6 +2852,8 @@ func _complete_project(building: Dictionary) -> void:
 	building.erase("queue_order")
 	if str(building.kind) == "workshop":
 		career_events["workshop"] = true
+		if int(building.pending_level) >= 2:
+			career_events["workshopUpgrade"] = true
 		lesson_event("workshop")
 	if int(building.get("level",0)) > 0 and int(building.pending_level) > int(building.level):
 		career_events["upgrade"] = true
@@ -4274,6 +4344,7 @@ func save_game() -> bool:
 		region_chosen = true
 	var data := {"version":6,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data.merge(browser_records)
+	data["product_batches_sold"] = product_batches_sold
 	data["career_milestones"] = {"claimed":career_claimed,"events":career_events}
 	data["engineering_lab"] = engineering_values
 	data["live_days"] = live_days
@@ -4373,6 +4444,82 @@ func load_game() -> void:
 		return
 	_load_game_paths([SAVE_PATH,SAVE_PATH + ".bak"])
 
+## Restore the yard first. Jobs, repeat orders and displays resolve workshop
+## slots against these buildings, even when opening a save in a new instance.
+func _restore_yard(data: Dictionary, now: float) -> bool:
+	var migrated_projects := false
+	var stored_buildings: Variant = data.get("buildings",[])
+	buildings = []
+	ready_project_slots.clear()
+	var used_slots: Array = []
+	if stored_buildings is Array:
+		for item in stored_buildings:
+			if not item is Dictionary or not BUILDINGS.has(item.get("kind")):
+				continue
+			var slot := int(item.get("slot",-1))
+			if slot < 0 or slot >= BUILD_SLOTS or slot in used_slots:
+				continue
+			# Preserve buildings in expanded spots from an older or edited save.
+			while slot >= open_build_slots() and yard_expansions < YARD_EXPANSION_COSTS.size():
+				yard_expansions += 1
+			var current := clampi(int(item.get("level",1)),0,3)
+			var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current,"paint":clean_build_paint(item.get("paint","original"))}
+			var title := clean_building_name(item.get("name",""))
+			if not title.is_empty():
+				record.name = title
+			var saved_pos: Variant = item.get("position")
+			if saved_pos is Array and saved_pos.size() == 2:
+				var at := Vector2(float(saved_pos[0]),float(saved_pos[1]))
+				if not yard_position_valid(at,int(record.rotation)):
+					at = available_yard_position(yard_center(slot),int(record.rotation))
+				record.position = [at.x,at.y]
+			var fitted := building_modules(item)
+			if not fitted.is_empty() and (current > 0 or int(item.get("pending_level",0)) == 1):
+				record.modules = fitted
+			var target := int(item.get("pending_level",0))
+			if target == current+1 and target <= 3 and int(item.get("days_left",0)) > 0:
+				var base: int = BUILDINGS[item.kind].cost
+				record.pending_level = target
+				record.days_left = clampi(int(item.days_left),1,BUILD_DAYS[target])
+				if bool(item.get("player_helped",false)):
+					record.player_helped = true
+				record.project_paid = building_quote(str(item.kind),record.get("modules",[])) if target == 1 else (base if target == 3 else ceili(float(base)/2.0))
+				if bool(item.get("queued",false)):
+					record.queued = true
+					record.queue_order = maxi(1,int(item.get("queue_order",slot+1)))
+				else:
+					var latest := now + int(record.days_left)*BUILD_SECONDS_PER_DAY
+					record.ready_at = minf(float(item.get("ready_at",latest)),latest)
+					migrated_projects = migrated_projects or not item.has("ready_at")
+			elif current == 0:
+				continue
+			if current > 0 and not record.has("days_left") and item.get("awaiting_collection",false) == true:
+				ready_project_slots.append(slot)
+			buildings.append(record)
+			used_slots.append(slot)
+	var saved_ready: Variant = data.get("ready_project_slots",[])
+	if saved_ready is Array:
+		for value in saved_ready:
+			var slot := int(value)
+			var index := slot_building(slot)
+			if index >= 0 and int(buildings[index].get("level",0)) > 0 and int(buildings[index].get("days_left",0)) == 0 and not slot in ready_project_slots:
+				ready_project_slots.append(slot)
+	var stored_decor: Variant = data.get("yard_decor",[])
+	if stored_decor is Array:
+		for item in stored_decor:
+			if yard_decor.size() >= YardDecor.LIMIT:
+				break
+			if not item is Dictionary or not YardDecor.SPECS.has(item.get("kind")):
+				continue
+			var coords: Variant = item.get("position")
+			if not coords is Array or coords.size() != 2:
+				continue
+			var at := snap_yard(Vector2(float(coords[0]),float(coords[1])))
+			var rotation := posmod(int(item.get("rotation",0)),4)
+			if decor_valid(str(item.kind),at,rotation):
+				yard_decor.append({"kind":item.kind,"position":at,"rotation":rotation})
+	return migrated_projects
+
 func _load_game_paths(paths: Array) -> bool:
 	completed_on_load.clear()
 	for path in paths:
@@ -4412,6 +4559,8 @@ func _load_game_paths(paths: Array) -> bool:
 					break
 				ids.append(int(record.id))
 				loaded_designs.append({"id":int(record.id),"name":str(record.get("name","Rover")).strip_edges().left(32),"assembly":record.assembly,"controller":"eco" if record.get("controller") == "eco" else "steady","verified":str(record.get("verified","")).left(2000),"program":clean_program(record.get("program",DEFAULT_PROGRAM)),"paint":clean_paint(record.get("paint","slate")),"jobOrder":clean_job_order(record.get("jobOrder"),record.assembly)})
+				if record.get("verification_method") == "bench" and not str(record.get("verified","")).is_empty():
+					loaded_designs.back()["verification_method"] = "bench"
 			selected = int(data.get("active_design_id",0))
 			if not selected in ids:
 				valid = false
@@ -4455,6 +4604,8 @@ func _load_game_paths(paths: Array) -> bool:
 		debt = maxi(0,int(data.get("debt",0)))
 		yard_expansions = clampi(int(data.get("yard_expansions",0)),0,YARD_EXPANSION_COSTS.size())
 		yard_decor = []
+		var now := Time.get_unix_time_from_system()
+		var migrated_projects := _restore_yard(data,now)
 		yard_paths = YardPaths.clean(data.get("yard_paths",{}),open_build_slots() > 4)
 		build_plans = load_build_plans(data.get("build_plans",[]))
 		yard_layouts = load_yard_layouts(data.get("yard_layouts",[]))
@@ -4544,7 +4695,7 @@ func _load_game_paths(paths: Array) -> bool:
 				blend_lots.append({"name":str(lot.get("name","Farm blend")).strip_edges().left(24),
 					"mix":mix,"process":clean_blend_process(lot.get("process","fresh")),"pack":"branded" if lot.get("pack","") == "branded" else "standard",
 					"label":clean_blend_label(lot.get("label","forest")) if lot.get("pack","") == "branded" else "forest",
-					"units":units,"gross":gross,"fee":clampi(int(lot.get("fee",0)),0,34),
+					"units":units,"gross":gross,"refined":lot_process == "dried" and lot.get("refined",false) == true,"fee":clampi(int(lot.get("fee",0)),0,60),
 					"day":clampi(int(lot.get("day",1)),1,day),"workshop_slot":production_workshop(int(lot.get("workshop_slot",-1)))})
 				if blend_lots.size() >= MAX_BLEND_LOTS:
 					break
@@ -4609,7 +4760,7 @@ func _load_game_paths(paths: Array) -> bool:
 					continue
 				blend_jobs.append({"lot":{"name":title,"mix":mix,"pack":pack,"process":clean_blend_process(lot.get("process","fresh")),
 					"label":clean_blend_label(lot.get("label","forest")) if pack == "branded" else "forest",
-					"units":units,"gross":gross,"fee":clampi(int(lot.get("fee",0)),0,34),"day":clampi(int(lot.get("day",1)),1,day)},
+					"units":units,"gross":gross,"refined":lot_process == "dried" and lot.get("refined",false) == true,"fee":clampi(int(lot.get("fee",0)),0,60),"day":clampi(int(lot.get("day",1)),1,day)},
 					"count":count,"ready_at":ready_at,"workshop_slot":slot})
 				if bool(job.get("repeat_job",false)) and not blend_repeat_for(slot).is_empty():
 					blend_jobs.back()["repeat_job"] = true
@@ -4740,76 +4891,6 @@ func _load_game_paths(paths: Array) -> bool:
 				assembly = design.assembly
 				controller = str(design.controller)
 				program = clean_program(design.get("program",DEFAULT_PROGRAM))
-		var migrated_projects := false
-		var now := Time.get_unix_time_from_system()
-		var stored_buildings: Variant = data.get("buildings",[])
-		buildings = []
-		var used_slots: Array = []
-		if stored_buildings is Array:
-			for item in stored_buildings:
-				if not item is Dictionary or not BUILDINGS.has(item.get("kind")):
-					continue
-				var slot := int(item.get("slot",-1))
-				if slot < 0 or slot >= BUILD_SLOTS or slot in used_slots:
-					continue
-				# Preserve buildings in expanded spots from an older or edited save.
-				while slot >= open_build_slots() and yard_expansions < YARD_EXPANSION_COSTS.size():
-					yard_expansions += 1
-				var current := clampi(int(item.get("level",1)),0,3)
-				var record := {"kind":item.kind,"slot":slot,"rotation":posmod(int(item.get("rotation",0)),4),"level":current,"paint":clean_build_paint(item.get("paint","original"))}
-				var title := clean_building_name(item.get("name",""))
-				if not title.is_empty():
-					record.name = title
-				var saved_pos: Variant = item.get("position")
-				if saved_pos is Array and saved_pos.size() == 2:
-					var at := Vector2(float(saved_pos[0]),float(saved_pos[1]))
-					if not yard_position_valid(at,int(record.rotation)):
-						at = available_yard_position(yard_center(slot),int(record.rotation))
-					record.position = [at.x,at.y]
-				var fitted := building_modules(item)
-				if not fitted.is_empty() and (current > 0 or int(item.get("pending_level",0)) == 1):
-					record.modules = fitted
-				var target := int(item.get("pending_level",0))
-				if target == current+1 and target <= 3 and int(item.get("days_left",0)) > 0:
-					var base: int = BUILDINGS[item.kind].cost
-					record.pending_level = target
-					record.days_left = clampi(int(item.days_left),1,BUILD_DAYS[target])
-					if bool(item.get("player_helped",false)):
-						record.player_helped = true
-					record.project_paid = building_quote(str(item.kind),record.get("modules",[])) if target == 1 else (base if target == 3 else ceili(float(base)/2.0))
-					if bool(item.get("queued",false)):
-						record.queued = true
-						record.queue_order = maxi(1,int(item.get("queue_order",slot+1)))
-					else:
-						var latest := now + int(record.days_left)*BUILD_SECONDS_PER_DAY
-						record.ready_at = minf(float(item.get("ready_at",latest)),latest)
-						migrated_projects = migrated_projects or not item.has("ready_at")
-				elif current == 0:
-					continue
-				buildings.append(record)
-				used_slots.append(slot)
-		ready_project_slots.clear()
-		var saved_ready: Variant = data.get("ready_project_slots",[])
-		if saved_ready is Array:
-			for value in saved_ready:
-				var slot := int(value)
-				var index := slot_building(slot)
-				if index >= 0 and int(buildings[index].get("level",0)) > 0 and int(buildings[index].get("days_left",0)) == 0 and not slot in ready_project_slots:
-					ready_project_slots.append(slot)
-		var stored_decor: Variant = data.get("yard_decor",[])
-		if stored_decor is Array:
-			for item in stored_decor:
-				if yard_decor.size() >= YardDecor.LIMIT:
-					break
-				if not item is Dictionary or not YardDecor.SPECS.has(item.get("kind")):
-					continue
-				var coords: Variant = item.get("position")
-				if not coords is Array or coords.size() != 2:
-					continue
-				var at := snap_yard(Vector2(float(coords[0]),float(coords[1])))
-				var rotation := posmod(int(item.get("rotation",0)),4)
-				if decor_valid(str(item.kind),at,rotation):
-					yard_decor.append({"kind":item.kind,"position":at,"rotation":rotation})
 		last_rover_shift = {}
 		var saved_shift: Variant = data.get("last_rover_shift",{})
 		if saved_shift is Dictionary and int(saved_shift.get("day",0)) == day and saved_shift.get("rovers",[]) is Array:
@@ -4841,14 +4922,17 @@ func _load_game_paths(paths: Array) -> bool:
 		var milestones: Variant = data.get("career_milestones",{})
 		if not milestones is Dictionary:
 			milestones = {}
+		product_batches_sold = maxi(0,int(data.get("product_batches_sold",0)))
 		career_claimed = clampi(int(milestones.get("claimed",0)),0,CAREER_STEPS.size())
 		engineering_values = EngineeringLab.clean_values(data.get("engineering_lab",[]))
 		career_events = {}
 		var events: Variant = milestones.get("events",{})
 		if events is Dictionary:
-			for key in ["workshop","custom","product","rover","transfer","layout","upgrade","yard_expansion"]:
+			for key in ["workshop","custom","product","rover","transfer","layout","upgrade","yard_expansion","workshopUpgrade","refine","refinedSale","roverWork"]:
 				if bool(events.get(key,false)):
 					career_events[key] = true
+		if building_level("workshop") >= 2:
+			career_events["workshopUpgrade"] = true
 		if has_building("workshop"):
 			career_events["workshop"] = true
 		for building in buildings:
@@ -4858,7 +4942,7 @@ func _load_game_paths(paths: Array) -> bool:
 				career_events["upgrade"] = true
 		if yard_expansions > 0:
 			career_events["yard_expansion"] = true
-		if not product_receipts.is_empty():
+		if product_batches_sold > 0 or not product_receipts.is_empty():
 			career_events["product"] = true
 		if not fleet_ids.is_empty():
 			career_events["rover"] = true

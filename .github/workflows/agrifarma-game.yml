@@ -46,7 +46,7 @@ jobs:
           mkdir -p "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
           engine="$RUNNER_TEMP/godot/Godot_v4.7-stable_linux.x86_64"
-          for check in agri-career-flow-review agri-product-probe agri-rover-probe agri-engineering-probe; do
+          for check in agri-career-flow-review agri-product-probe agri-rover-probe agri-engineering-probe agri-transfer-probe; do
             log="$RUNNER_TEMP/$check.log"
             "$engine" --headless --audio-driver Dummy --path godot-farm --script "res://tests/$check.gd" > "$log" 2>&1 || { cat "$log"; exit 1; }
             cat "$log"
@@ -56,6 +56,7 @@ jobs:
               agri-product-probe) expected='PRODUCT OK:' ;;
               agri-rover-probe) expected='ROVER OK:' ;;
               agri-engineering-probe) expected='ENGINEERING OK:' ;;
+              agri-transfer-probe) expected='TRANSFER OK:' ;;
             esac
             grep -F "$expected" "$log" > /dev/null
           done

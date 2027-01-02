@@ -6593,6 +6593,22 @@ func _fill_blend_batches() -> void:
 			product_row.add_child(product_info)
 			product_info.add_child(product_caption)
 			_add_repeat_lot_button(product_info,lot)
+			var refinement: Dictionary = career.refine_quote(index)
+			if not refinement.is_empty():
+				product_info.add_child(_catalog_label("Refine · %d seconds · %+d coins after fees at today's prices" % [refinement.seconds,refinement.extra]))
+				var refine := _button("Refine batch · %d coins" % int(refinement.fee))
+				refine.disabled = not bool(refinement.available)
+				refine.pressed.connect(func() -> void:
+					blend_notice = career.refine_blend(index,int(refinement.slot))
+					career.save_game()
+					_refresh(blend_notice)
+					_fill_blend_workshop()
+				)
+				overlay_body.add_child(refine)
+				if refine.disabled:
+					product_info.add_child(_catalog_label("Earn more coins or collect a queued order first."))
+			elif bool(lot.get("refined",false)):
+				product_info.add_child(_catalog_label("Refined batch"))
 			if career.matches_blend_request(lot):
 				var deliver := _button("Deliver to buyer · %d coins" % int(career.blend_request_sale(lot).net))
 				deliver.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
@@ -19262,6 +19278,19 @@ func _go_to_career_step(step: Dictionary) -> void:
 				_open_project_detail(int(career.buildings[index].slot))
 			else:
 				_go_to_farm_goal("workshop")
+		"workshopUpgrade":
+			var slot: int = career.production_workshop()
+			if slot >= 0: _select_building(slot,true)
+			else: _go_to_farm_goal("workshop")
+		"refine", "refinedSale":
+			if not career.has_building("workshop"): _go_to_farm_goal("workshop")
+			elif career.blend_lots.is_empty() and career.blend_jobs.is_empty(): _open_blend_workshop()
+			else:
+				blend_workshop_slot = -1
+				_open_workshop_batches()
+		"roverWork":
+			if career.fleet_ids.is_empty(): _open_workshop(false)
+			else: _open_rover_dispatch(int(career.fleet_ids[0]))
 		"product":
 			if career.has_building("workshop"):
 				_open_blend_workshop()
@@ -19476,7 +19505,8 @@ func _open_goals() -> void:
 		var ready: bool = career.career_milestone_ready()
 		overlay_body.add_child(_catalog_label("Career step %d / %d · %s" % [career.career_claimed+1,Career.CAREER_STEPS.size(),step.title]))
 		overlay_body.add_child(_catalog_label(str(step.detail)))
-		var actions := {"level":"Level up","workshop":"Build workshop","custom":"Design building","product":"Make product","rover":"Open rover studio"}
+		var actions := {"level":"Level up","workshop":"Build workshop","custom":"Design building","product":"Make product","rover":"Open rover studio",
+			"workshopUpgrade":"Open workshop","refine":"Review batches","refinedSale":"Review batches","roverWork":"Open rover jobs"}
 		var action_text := str(actions.get(str(step.id),"Continue"))
 		if str(step.id) == "level" and not career.can_level_up():
 			action_text = "Sell crops" if career.crates > 0 else "Find farm work"
@@ -25744,6 +25774,7 @@ func _commit_farm_work(refresh_scene: bool = true) -> void:
 		1: work_note = career.harvest(work_index)
 		2: work_note = career.plant(work_index)
 	work_count += 1
+	career.career_events["roverWork"] = true
 	career.save_game()
 	if refresh_scene:
 		_refresh("Rover: " + work_note)

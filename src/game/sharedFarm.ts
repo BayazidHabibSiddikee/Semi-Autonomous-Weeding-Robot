@@ -40,7 +40,8 @@ export const BLEND_PACKS:BlendPack[]=['standard','branded'];
 export type BlendRecipe = { name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess };
 export type BlendLot = BlendRecipe & { units: number; gross: number; fee: number; day: number; refined?:boolean };
 export type BlendJob = { lot:BlendLot; count:number; ready_at:number };
-export type CareerEvent = 'workshop'|'custom'|'product'|'rover'|'workshopUpgrade'|'refine'|'refinedSale'|'roverWork';
+export type CareerEvent = 'workshop'|'custom'|'product'|'rover'|'workshopUpgrade'|'refine'|'refinedSale'|'roverWork'|
+  'transfer'|'layout'|'upgrade'|'yard_expansion';
 export const CAREER_STEPS = [
   {id:'level',title:'Grow your farm',detail:'Sell crops and reach farm level 2.',reward:12},
   {id:'workshop',title:'Open a produce workshop',detail:'Build a workshop in your yard and let construction finish.',reward:20},
@@ -103,6 +104,17 @@ function valid(value: unknown): value is FarmCareer {
     (c.yard_decor===undefined || (Array.isArray(c.yard_decor) && c.yard_decor.length<=DECOR_LIMIT && c.yard_decor.every(isYardDecor))) &&
     [c.coins,c.day,c.sales,c.crates,c.debt,c.rank_floor].every(n => Number.isSafeInteger(n) && n >= 0);
 }
+/** Godot records collection by slot. Consume that representation on import
+ * so collecting in the browser cannot resurrect it on the next switch. */
+function importBuildingCollections(data:FarmCareer):FarmCareer {
+  if(Array.isArray(data.ready_project_slots)) {
+    for(const b of data.buildings) {
+      if(b.level>0 && !b.days_left && data.ready_project_slots.includes(b.slot)) b.awaiting_collection=true;
+    }
+    delete data.ready_project_slots;
+  }
+  return data;
+}
 export function readShared(): SharedSave {
   let snapshot = '', pending = '';
   try {
@@ -111,10 +123,10 @@ export function readShared(): SharedSave {
     const edit = pending ? JSON.parse(pending) as Pending : null;
     const original: unknown = snapshot ? JSON.parse(snapshot) : null;
     if (edit && typeof edit.base === 'string' && valid(edit.data))
-      return { data: edit.data, base: edit.base, pending, snapshot, conflict: edit.base !== snapshot, available: true };
+      return { data: importBuildingCollections(edit.data), base: edit.base, pending, snapshot, conflict: edit.base !== snapshot, available: true };
     // Never replace an unreadable save with a fresh farm.
     if (pending) return { data: freshFarm(), base: snapshot, pending, snapshot, conflict: false, available: false };
-    if (valid(original)) return { data: original, base: snapshot, pending, snapshot, conflict: false, available: true };
+    if (valid(original)) return { data: importBuildingCollections(original), base: snapshot, pending, snapshot, conflict: false, available: true };
     if (snapshot) return { data: freshFarm(), base: snapshot, pending, snapshot, conflict: false, available: false };
     return { data: freshFarm(), base: '', pending, snapshot, conflict: false, available: true };
   } catch { return { data: freshFarm(), base: '', pending, snapshot, conflict: false, available: false }; }
@@ -136,7 +148,8 @@ export const level = (c: FarmCareer) => Math.max(1, Math.min(7, c.rank_floor));
 export function careerProgress(c:FarmCareer) {
   const stored=c.career_milestones;
   const events:Partial<Record<CareerEvent,boolean>>={};
-  for(const key of ['workshop','custom','product','rover','workshopUpgrade','refine','refinedSale','roverWork'] as const)
+  for(const key of ['workshop','custom','product','rover','workshopUpgrade','refine','refinedSale','roverWork',
+    'transfer','layout','upgrade','yard_expansion'] as const)
     if(stored?.events?.[key]) events[key]=true;
   if(c.buildings.some(b=>b.kind==='workshop' && b.level>0)) events.workshop=true;
   if(c.buildings.some(b=>(b.modules?.length??0)>0 || (typeof b.module==='string' && !!b.module))) events.custom=true;
