@@ -97,11 +97,25 @@ async function inspect(mode) {
     const close=()=>key('Escape','Escape',27);
     const confirm=()=>key('Enter','Enter',13);
     const calls=()=>evaluate('window.__rewardCalls');
+    const waitResult=async expected=>{
+      for(let i=0;i<80;i++){
+        const result=await evaluate("document.querySelector('iframe')?.contentWindow?.__agriHintResult");
+        if(result===expected) {
+          // Godot polls the bridge on its own frame clock before opening the hint.
+          await delay(2200);
+          await evaluate("document.querySelector('iframe')?.contentDocument?.querySelector('canvas')?.focus()");
+          return;
+        }
+        await delay(250);
+      }
+      throw Error('Hint bridge did not return '+expected+' in '+mode);
+    };
     await close(); // New careers may show the region picker.
     await hint();
     if(await calls()!==0) throw Error('Hint requested an ad before opt-in');
     await confirm();
     if(await calls()!==1) throw Error('First hint did not request one ad');
+    await waitResult(1);
     await close();
     await hint();
     if(await calls()!==1) throw Error('Same hint requested another ad');
@@ -111,10 +125,12 @@ async function inspect(mode) {
     await hint();
     await confirm();
     if(await calls()!==2) throw Error('Second hint did not request an ad');
+    await waitResult(-2);
     await evaluate("window.__rewardMode='earned'");
     await hint();
     await confirm();
-    if(await calls()!==3) throw Error('Dismissal unlocked a hint');
+    if(await calls()!==3) throw Error('Dismissal unlocked a hint; requests='+await calls());
+    await waitResult(3);
     await close();
     await hint();
     if(await calls()!==3) throw Error('Earned hint requested another ad');
