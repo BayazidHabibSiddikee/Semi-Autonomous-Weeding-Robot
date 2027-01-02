@@ -26,14 +26,26 @@ describe('engineering career', () => {
       expect(result.changed).toBe(true); farm = result.data;
     }
     farm.rank_floor = 4;
-    expect(labAccess(4, 4, false)).toContain('Deploy');
+    expect(labAccess(4, 4, 0)).toContain('Deploy');
     expect(applyFarmAction(farm, {type:'labComplete', value:78}).changed).toBe(false);
     farm.fleet_ids = [1];
-    const result = applyFarmAction(farm, {type:'labComplete', value:78});
+    let result = applyFarmAction(farm, {type:'labComplete', value:78});
     expect(result.changed).toBe(true);
     expect(result.data.coins).toBe(132);
-    expect(labCompleted(JSON.parse(JSON.stringify(result.data)).engineering_lab)).toEqual([20,1,75,2,78]);
-    expect(applyFarmAction(result.data, {type:'labComplete', value:78}).changed).toBe(false);
+    farm=result.data;
+    farm.rank_floor=5;
+    for(const value of [35,2]) {
+      result=applyFarmAction(farm,{type:'labComplete',value});
+      expect(result.changed).toBe(true);farm=result.data;
+    }
+    farm.rank_floor=6;
+    expect(applyFarmAction(farm,{type:'labComplete',value:2}).changed).toBe(false);
+    farm.fleet_ids=[1,2];
+    result=applyFarmAction(farm,{type:'labComplete',value:2});
+    expect(result.changed).toBe(true);
+    expect(result.data.coins).toBe(263);
+    expect(labCompleted(JSON.parse(JSON.stringify(result.data)).engineering_lab)).toEqual([20,1,75,2,78,35,2,2]);
+    expect(applyFarmAction(result.data, {type:'labComplete', value:2}).changed).toBe(false);
   });
 
   it('drops invalid or out-of-order saved certificates', () => {
@@ -46,5 +58,13 @@ describe('engineering career', () => {
     const plots=['ripe','empty','ripe','locked'];
     expect(simulatedFieldScan(plots,78)).toEqual({detected:[1,3],hits:2,targets:2,falseAlarms:0,missed:0});
     expect(plots).toEqual(['ripe','empty','ripe','locked']);
+    expect(simulatedFieldScan(['ripe','empty','ripe','ripe'],75,35).hits).toBe(3);
+  });
+
+  it('rejects unsafe policies and infeasible fleet budgets', () => {
+    expect(evaluateLab(5,35,true).passed).toBe(true);
+    expect(evaluateLab(5,100,true).passed).toBe(false);
+    expect([0,1,2,3].map(v=>evaluateLab(6,v,true).passed)).toEqual([false,false,true,false]);
+    expect([1,2,3].map(v=>evaluateLab(7,v,true).passed)).toEqual([false,true,false]);
   });
 });

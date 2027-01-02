@@ -46,8 +46,24 @@ func run_flow() -> void:
 		return
 	restored.fleet_ids = [1]
 	restored.complete_engineering_stage(78)
-	if restored.engineering_values.size() != 5 or restored.coins != 132 or not restored.engineering_access().length():
-		print("ENGINEERING FAILED: final reward")
+	restored.rank_floor = 5
+	restored.complete_engineering_stage(35)
+	restored.complete_engineering_stage(2)
+	restored.rank_floor = 6
+	restored.complete_engineering_stage(2)
+	if restored.engineering_values.size() != 7:
+		print("ENGINEERING FAILED: fleet gate")
+		quit(1)
+		return
+	restored.fleet_ids = [1,2]
+	restored.complete_engineering_stage(2)
+	var fleet_energy: float = restored._shift_energy(profile,["drive","stop"],0)
+	if restored.engineering_values.size() != 8 or restored.coins != 263 or absf(fleet_energy-base*0.85) > 0.00001:
+		print("ENGINEERING FAILED: final reward or fleet energy")
+		quit(1)
+		return
+	if not bool(Lab.evaluate(5,35,true).passed) or bool(Lab.evaluate(5,100,true).passed) or bool(Lab.evaluate(6,1,true).passed):
+		print("ENGINEERING FAILED: advanced validation")
 		quit(1)
 		return
 	print("ENGINEERING OK: sequential stages, held-out validation, energy bonus and save reload")

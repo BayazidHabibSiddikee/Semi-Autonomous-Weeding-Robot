@@ -19357,24 +19357,28 @@ func _add_next_level_card(rank: int) -> void:
 		if new_plots > 0:
 			stack.add_child(_catalog_label("New land available · %d %s" % [new_plots,"plot" if new_plots == 1 else "plots"]))
 
+func _add_engineering_scan(fusion: bool) -> void:
+	var scan := _button("Run simulated fusion scan" if fusion else "Run simulated camera scan")
+	var report := _catalog_label("")
+	scan.pressed.connect(func() -> void:
+		var result := EngineeringLab.simulated_field_scan(career.plots,75,float(career.engineering_values[5])) if fusion else EngineeringLab.simulated_field_scan(career.plots,float(career.engineering_values[4]))
+		report.text = "Detected plots: %s · ripe found %d/%d · false alarms %d · missed %d" % [
+			str(result.detected),result.hits,result.targets,result.falseAlarms,result.missed]
+	)
+	overlay_body.add_child(scan)
+	overlay_body.add_child(report)
+
 func _open_engineering_lab(report_text: String = "") -> void:
 	if not _open_panel("Engineering lab"): return
 	var stages := EngineeringLab.stages()
 	var index: int = career.engineering_values.size()
 	if not report_text.is_empty(): overlay_body.add_child(_catalog_label(report_text))
 	overlay_body.add_child(_catalog_label("Certificates · %d / %d" % [index,stages.size()]))
+	if index >= 5 and not career.fleet_ids.is_empty():
+		_add_engineering_scan(false)
+		if index >= 6: _add_engineering_scan(true)
 	if index >= stages.size():
-		overlay_body.add_child(_catalog_label("All certificates earned. Battery tuning reduces simulated rover motion energy by 10%."))
-		if not career.fleet_ids.is_empty():
-			var scan := _button("Run simulated field scan")
-			var report := _catalog_label("")
-			scan.pressed.connect(func() -> void:
-				var result := EngineeringLab.simulated_field_scan(career.plots,float(career.engineering_values[4]))
-				report.text = "Detected plots: %s · ripe found %d/%d · false alarms %d · missed %d" % [
-					str(result.detected),result.hits,result.targets,result.falseAlarms,result.missed]
-			)
-			overlay_body.add_child(scan)
-			overlay_body.add_child(report)
+		overlay_body.add_child(_catalog_label("All certificates earned. With two or more deployed rovers, the fleet plan reduces simulated motion energy by 15%."))
 		return
 	var stage: Dictionary = stages[index]
 	overlay_body.add_child(_catalog_label("Stage %d · %s" % [index+1,stage.title]))
@@ -19382,7 +19386,7 @@ func _open_engineering_lab(report_text: String = "") -> void:
 	var access: String = career.engineering_access()
 	if not access.is_empty():
 		overlay_body.add_child(_catalog_label(access))
-		if str(stage.id) == "model" and career.fleet_ids.is_empty():
+		if access.begins_with("Deploy"):
 			var studio := _button("Open Robot Studio")
 			studio.pressed.connect(func() -> void:
 				_close_workshop()
@@ -19395,9 +19399,9 @@ func _open_engineering_lab(report_text: String = "") -> void:
 	var update_preview := func() -> void:
 		var result := EngineeringLab.evaluate(index,float(value[0]))
 		preview.text = "%s %s · %s" % [str(value[0]),stage.unit,str(result.lines[0]) if not result.lines.is_empty() else ""]
-	if str(stage.id) == "program":
+	if str(stage.id) in ["program","fault"]:
 		var choice := OptionButton.new()
-		for sequence in EngineeringLab.SEQUENCES: choice.add_item(sequence)
+		for sequence in (EngineeringLab.FAULT_POLICIES if str(stage.id) == "fault" else EngineeringLab.SEQUENCES): choice.add_item(sequence)
 		choice.select(int(value[0]))
 		choice.item_selected.connect(func(i: int) -> void:
 			value[0] = float(i)
@@ -19420,7 +19424,9 @@ func _open_engineering_lab(report_text: String = "") -> void:
 	overlay_body.add_child(preview)
 	if str(stage.id) == "energy":
 		overlay_body.add_child(_catalog_label("Certificate bonus: 10% less simulated rover motion energy."))
-	var run := _button("Run held-out test" if str(stage.id) == "model" else "Run test")
+	if str(stage.id) == "fleet":
+		overlay_body.add_child(_catalog_label("Certificate bonus: 15% less simulated motion energy with two or more rovers."))
+	var run := _button("Run held-out test" if str(stage.id) in ["model","fusion"] else "Run test")
 	run.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
 	run.pressed.connect(func() -> void:
 		var result := EngineeringLab.evaluate(index,float(value[0]),true)

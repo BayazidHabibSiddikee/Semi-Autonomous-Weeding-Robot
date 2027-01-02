@@ -562,7 +562,9 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:nu
   const taskLoad={water:2,harvest:7,plant:4}[work], scanLoad=lidar?2:0.5;
   const motion=profile.resistance*distance*traction+0.5*profile.mass*profile.speed**2*(drives+1);
   // The battery certificate calibrates the simulated drivetrain.
-  const joules=motion*(labCompleted(c.engineering_lab).length>=2 ? .9 : 1)+taskLoad+scanLoad;
+  const certificates=labCompleted(c.engineering_lab).length;
+  const motionFactor=certificates>=8 && c.fleet_ids.length>=2 ? .85 : certificates>=2 ? .9 : 1;
+  const joules=motion*motionFactor+taskLoad+scanLoad;
   const seconds=distance/profile.speed+blocks.filter(b=>b!=='drive' && b!=='stop').length*.6+taskLoad*.2;
   const indices:number[]=[];
   let seedCost=0,fuelCost=0,energyCost=0;
@@ -635,7 +637,7 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
     case 'labComplete': {
       const completed=labCompleted(c.engineering_lab), stage=ENGINEERING_STAGES[completed.length];
       if (!stage) return fail('All engineering certificates are complete.');
-      const access=labAccess(completed.length,level(c),c.fleet_ids.length>0);
+      const access=labAccess(completed.length,level(c),c.fleet_ids.length);
       if (access) return fail(access);
       if (!evaluateLab(completed.length,action.value,true).passed) return fail('The test did not pass. Adjust your design and try again.');
       c.engineering_lab=[...completed,action.value]; c.coins+=stage.reward;

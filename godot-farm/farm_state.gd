@@ -542,7 +542,9 @@ func engineering_access() -> String:
 	if engineering_values.size() >= stages.size(): return "All certificates earned."
 	var stage: Dictionary = stages[engineering_values.size()]
 	if level() < int(stage.level): return "Reach farm level %d." % int(stage.level)
-	if str(stage.id) == "model" and fleet_ids.is_empty(): return "Deploy a rover from Robot Studio first."
+	var needed := 2 if str(stage.id) == "fleet" else (1 if str(stage.id) in ["model","fusion","fault"] else 0)
+	if fleet_ids.size() < needed:
+		return "Deploy a rover from Robot Studio first." if needed == 1 else "Deploy two rovers from Robot Studio first."
 	return ""
 
 func complete_engineering_stage(value: float) -> String:
@@ -1020,7 +1022,8 @@ func _shift_energy(profile: Dictionary, blocks: Array, weather: int) -> float:
 	var drives := maxi(1,blocks.count("drive"))
 	var traction := 1.15 if weather == RAIN else (1.35 if weather == HOT else 1.0)
 	var motion := float(profile.rolling)*3.5*(drives+1)*traction + 0.5*float(profile.mass)*pow(float(profile.speed),2)*(drives+1)
-	return motion * (0.9 if engineering_values.size() >= 2 else 1.0)
+	var factor := 0.85 if engineering_values.size() >= 8 and fleet_ids.size() >= 2 else (0.9 if engineering_values.size() >= 2 else 1.0)
+	return motion * factor
 
 ## An explicit Work block opts a deployed machine into the daily shift.
 ## Snapshot targets so rovers do not repeat work on newly changed plots.
