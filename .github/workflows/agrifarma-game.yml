@@ -3,7 +3,7 @@ name: AgriFarma game checks
 on:
   workflow_dispatch:
   push:
-    branches: [agrifarma-release, agrifarma-production, main]
+    branches: [agrifarma-release, agrifarma-production, agrifarma-engineering, main]
     paths:
       - 'godot-farm/**'
       - '.github/workflows/agrifarma-game.yml'
