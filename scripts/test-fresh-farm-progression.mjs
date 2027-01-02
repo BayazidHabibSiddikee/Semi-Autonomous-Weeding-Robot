@@ -234,8 +234,9 @@ try {
       const map=document.querySelector('svg[aria-label="Farm map"]'),action=document.querySelector('[data-farm-panel="action"]');
       const m=map.getBoundingClientRect(),a=action.getBoundingClientRect(),dock=document.querySelector('nav[aria-label="Farm actions"]').getBoundingClientRect();
       const plots=[...map.querySelectorAll('.farm-plot-target > g[role="button"]')].filter(b=>!b.ariaLabel.includes('Unlock'));
-      const accessible=plots.filter(b=>{const p=new DOMPoint(0,0).matrixTransform(b.getScreenCTM());
-        return b.contains(document.elementFromPoint(p.x,p.y))}).length;
+      const accessible=plots.filter(b=>[[0,0],[-22,0],[22,0],[0,12]].every(([x,y])=>{
+        const p=new DOMPoint(x,y).matrixTransform(b.getScreenCTM());
+        return b.contains(document.elementFromPoint(p.x,p.y))})).length;
       return {width:innerWidth,height:innerHeight,fieldHeight:Math.round(m.height),accessible,total:plots.length,
         overlap:m.bottom>a.top+1 && m.right>a.left+1, dockVisible:dock.bottom<=innerHeight+1};
     })()`);

@@ -774,6 +774,8 @@ function FarmMap({career,selected,showPlotSelection,guiding,selectedBuildingSlot
         label={state==='locked' && i===career.plots.indexOf('locked')
           ?`${ft('Plot')} ${i+1}: ${ft('Unlock plot')} · ${PLOT_COSTS[i]} ${ft('coins')} · ${ft('Level')} ${PLOT_LEVELS[i]}${career.sales===0?' · '+ft('Sell crops first'):''}`
           :`Plot ${i+1}: ${state}`} pressed={brush?brush.indices.includes(i):marked} onClick={()=>onPlot(i)} onFocus={()=>focusAt(x,y)}>
+        {/* A field stays tappable between plants, including when the soil is bare. */}
+        <path data-plot-hit={i} d="M-51 0 L0 -25 L51 0 L0 28Z" fill="transparent" pointerEvents="all"/>
         <g key={state} className="farm-plot-change"><Plot state={state} selected={brush?brush.indices.includes(i):marked} crop={career.plot_crops[i]} growthLeft={career.growth_left[i]} growthTotal={seedQuote(career,i,career.plot_crops[i])?.days??1} expandable={i===career.plots.indexOf('locked')}
           expansionCost={PLOT_COSTS[i]??0} requiredLevel={level(career)<PLOT_LEVELS[i]?PLOT_LEVELS[i]:0} needsSale={career.sales===0}
           canExpand={career.sales>0 && level(career)>=PLOT_LEVELS[i] && career.coins>=PLOT_COSTS[i]}/></g>
