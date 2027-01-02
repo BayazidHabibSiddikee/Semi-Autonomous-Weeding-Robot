@@ -1,4 +1,5 @@
 import rules from '../../godot-farm/farm_rules.json';
+import { evaluateLab, labAccess, labCompleted, ENGINEERING_STAGES } from './engineeringLab';
 import { isRoverPart, layoutIssue, layoutReady, partCost, starterLayout, roverJobOrder, type RoverPart } from './roverLayout';
 import { fieldServiceRoutes, nearestYard, snapYard, workshopLinked, yardValid, decorValid, isYardDecor, YARD_DECOR, DECOR_LIMIT,
   type YardPoint, type YardDecorItem } from './farmYard';
@@ -55,6 +56,7 @@ export const TOOL_HEADS=['Rake','Spade','Fork'] as const;
 export const TOOL_HANDLES=['Bamboo','Ash'] as const;
 export type ToolDesign={name:string;head:typeof TOOL_HEADS[number];handle:typeof TOOL_HANDLES[number]};
 export type FarmCareer = {
+  engineering_lab?: number[];
   tool_design?:ToolDesign;
   tool_order?:{design:ToolDesign;day:number;readyAt:number};
   tools_sold?:number;
@@ -459,7 +461,7 @@ export type FarmAction = {type:'makeTool';design:ToolDesign} | {type:'sellTool'}
   { type:'blendRefine'; index:number } |
   { type: 'blendRecipe'; name: string; mix: number[]; pack?:BlendPack; label?:BlendLabel; process?:BlendProcess; previousName?:string } | { type:'blendSellAll' } |
   { type: 'blendSell' | 'blendDelete' | 'blendDeliver'; index: number } |
-  { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'crop'; crop: number; index?: number } |
+  { type: 'day' | 'sell' | 'level' | 'recover' } | { type: 'labComplete'; value: number } | { type: 'crop'; crop: number; index?: number } |
   { type: 'region'; region: string } |
   { type: 'offer'; crop: number } | { type: 'cancel' | 'deliver' } |
   { type: 'yard' } |
@@ -558,7 +560,9 @@ export function roverWorkQuote(c:FarmCareer,id:number,work:FarmWork,selected?:nu
   // Virtual task loads distinguish the nozzle, claw and hopper. Lidar costs
   // more to scan but can work in rain when the camera cannot.
   const taskLoad={water:2,harvest:7,plant:4}[work], scanLoad=lidar?2:0.5;
-  const joules=profile.resistance*distance*traction+0.5*profile.mass*profile.speed**2*(drives+1)+taskLoad+scanLoad;
+  const motion=profile.resistance*distance*traction+0.5*profile.mass*profile.speed**2*(drives+1);
+  // The battery certificate calibrates the simulated drivetrain.
+  const joules=motion*(labCompleted(c.engineering_lab).length>=2 ? .9 : 1)+taskLoad+scanLoad;
   const seconds=distance/profile.speed+blocks.filter(b=>b!=='drive' && b!=='stop').length*.6+taskLoad*.2;
   const indices:number[]=[];
   let seedCost=0,fuelCost=0,energyCost=0;
@@ -628,6 +632,15 @@ export function applyFarmAction(source: FarmCareer, action: FarmAction): { data:
   const i = 'index' in action ? (action.index ?? -1) : -1;
   if ('index' in action && (!Number.isInteger(i) || i < 0 || i >= 12)) return fail('Choose a valid item.');
   switch (action.type) {
+    case 'labComplete': {
+      const completed=labCompleted(c.engineering_lab), stage=ENGINEERING_STAGES[completed.length];
+      if (!stage) return fail('All engineering certificates are complete.');
+      const access=labAccess(completed.length,level(c),c.fleet_ids.length>0);
+      if (access) return fail(access);
+      if (!evaluateLab(completed.length,action.value,true).passed) return fail('The test did not pass. Adjust your design and try again.');
+      c.engineering_lab=[...completed,action.value]; c.coins+=stage.reward;
+      message=`Certificate earned · +${stage.reward} coins.`; break;
+    }
     case 'makeTool': {
       if(!buildingLevel(c,'workshop') || c.tool_order || !validTool(action.design))
         return fail('Choose a named tool and an available workshop.');

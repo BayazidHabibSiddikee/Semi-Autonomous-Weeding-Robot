@@ -1,0 +1,7 @@
+[
+  {"id":"torque","title":"Drivetrain tuning","level":2,"reward":12,"min":0,"max":40,"step":0.5,"initial":10,"unit":"N·m","brief":"Choose wheel torque that delivers 80–110 N with a 0.25 m wheel. Too much force exceeds traction."},
+  {"id":"energy","title":"Battery budgeting","level":2,"reward":16,"min":0,"max":2,"step":0.05,"initial":1.8,"unit":"hours","brief":"A 240 Wh battery spends 135 Wh driving. Run the tool for at least 0.75 h at 60 W and retain 30 Wh."},
+  {"id":"sensor","title":"Sensor calibration","level":3,"reward":20,"min":0,"max":100,"step":1,"initial":50,"unit":"%","brief":"Set a detection threshold: find at least 3 of 4 weeds while flagging at most 1 crop. Sample weed scores: 96, 87, 78, 69. Crop scores: 82, 64, 44, 25."},
+  {"id":"program","title":"Robot control sequence","level":3,"reward":24,"min":0,"max":3,"step":1,"initial":0,"unit":"sequence","brief":"Choose the program that drives to the plot, scans, works and stops, in that order."},
+  {"id":"model","title":"ML validation","level":4,"reward":30,"min":0,"max":100,"step":1,"initial":50,"unit":"%","brief":"With a deployed rover, tune a simulated ripe-crop detector on calibration samples. Then test on a separate set. Precision and recall must both reach 75% or better; precision must reach 80%."}
+]

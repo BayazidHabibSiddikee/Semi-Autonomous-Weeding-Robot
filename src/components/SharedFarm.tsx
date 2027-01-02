@@ -48,6 +48,7 @@ const BuildingDesigner=lazy(()=>import('./BuildingDesigner'));
 const FarmMarket=lazy(()=>import('./FarmMarket'));
 const FarmPath=lazy(()=>import('./FarmPath'));
 const FarmStudio=lazy(()=>import('./FarmStudio'));
+const EngineeringLab=lazy(()=>import('./EngineeringLab'));
 
 const button = 'min-h-11 rounded-xl bg-[#e5e9d6] px-4 py-2 font-bold text-[#203829] disabled:opacity-45';
 const primary = button + ' !bg-[#edc45e]';
@@ -961,7 +962,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
   const [yardCatalogOpen,setYardCatalogOpen]=useState(false);
   const [yardQuickKind,setYardQuickKind]=useState<BuildingKind|null>(null);
   const [yardQuickParts,setYardQuickParts]=useState<Partial<Record<BuildingKind,string[]>>>({});
-  const [sheet,setSheet]=useState<'build'|'decor'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'region'|'guide'|'menu'|'work'|null>(null);
+  const [sheet,setSheet]=useState<'build'|'decor'|'target'|'workshop'|'customize'|'rover'|'library'|'program'|'blends'|'products'|'market'|'studio'|'seeds'|'path'|'office'|'region'|'guide'|'menu'|'work'|'engineering'|null>(null);
   const [buildTarget,setBuildTarget]=useState<BuildingKind>('workshop');
   const [editingPlan,setEditingPlan]=useState<BuildPlan|null>(null);
   const [editingProduct,setEditingProduct]=useState<BlendRecipe|null>(null);
@@ -2263,7 +2264,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
         className={'overflow-auto bg-[#f5f0dc] text-[#203829] '+(sheet==='build'
           ?'fixed inset-x-0 bottom-0 top-auto mx-auto mb-0 mt-0 max-h-[65dvh] w-[min(96vw,540px)] rounded-t-3xl p-4 shadow-2xl backdrop:bg-black/20'
           :'m-auto max-h-[85vh] w-[min(94vw,540px)] rounded-2xl p-5 backdrop:bg-black/50')}>
-        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='decor'?'Decorate yard':sheet==='region'?'Choose your farm region':sheet==='target'?BUILDINGS[buildTarget].name:sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='workshop'?'Produce workshop':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='products'?'Finished products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='work'?'Farm options':sheet==='office'?'Farm office':'Farm menu')}</h2>
+        <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto text-xl font-black">{ft(sheet==='engineering'?'Engineering lab':sheet==='decor'?'Decorate yard':sheet==='region'?'Choose your farm region':sheet==='target'?BUILDINGS[buildTarget].name:sheet==='studio'?'Studio':sheet==='build'?'Farm buildings':sheet==='workshop'?'Produce workshop':sheet==='customize'?'Customize building':sheet==='seeds'?'Choose seeds':sheet==='rover'?'Design a rover':sheet==='library'?'Robot studio':sheet==='program'?'Rover behavior':sheet==='blends'?'Make products':sheet==='products'?'Finished products':sheet==='market'?'Farm market':sheet==='path'?'Farm path':sheet==='guide'?'Farm guide':sheet==='work'?'Farm options':sheet==='office'?'Farm office':'Farm menu')}</h2>
           <button data-gamepad-back className={button} onClick={()=>setSheet(null)}>{ft('Close')}</button></div>
         <Suspense fallback={<p role="status" className="p-3">Loading workspace…</p>}>
         {sheet==='decor' && <YardDecorEditor career={view} disabled={save.conflict || !save.available} onAction={act}/>}
@@ -2325,6 +2326,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
             {hint && <p className="rounded-lg bg-[#e0e8c8] p-3" role="status">{hint}</p>}
         </section>}
         {sheet==='menu' && <div className="grid gap-2">
+          <button className={button} onClick={()=>setSheet('engineering')}>{ft('Engineering lab')}</button>
           <button className={primary} onClick={onPlay3D}>{ft('Open 3D farm')}</button>
           <div className="sm:hidden"><PlayerLanguageSelect/></div>
           <button className={button} onClick={openRover}>{ft('Robot studio')}</button>
@@ -2393,7 +2395,8 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
                 <span className="text-sm">{level(c)<quote.level?`Unlock at level ${quote.level}`:`${quote.cost} coins for plot ${selected+1} · ${quote.days} day(s)`}</span></span>
             </button>;})}
         </div>}
-        {sheet==='path' && <FarmPath career={view} disabled={save.conflict || !save.available}
+        {sheet==='engineering' && <EngineeringLab career={view} disabled={save.conflict || !save.available} onAction={act} onStudio={openStudio}/>}
+        {sheet==='path' && <><button className={button+' mb-3'} onClick={()=>setSheet('engineering')}>{ft('Engineering lab')}</button><FarmPath career={view} disabled={save.conflict || !save.available}
           onClaimCareer={()=>{act({type:'careerClaim'});}}
           onStudio={openStudio}
           onLevel={()=>{if(act({type:'level'})) setSheet(null);}} onMarket={()=>setSheet('market')}
@@ -2403,7 +2406,7 @@ export default function SharedFarm({onPlay3D,onLearn,onLegacy}: {onPlay3D:()=>vo
           onDesign={openCustomGoal}
           onWorkshop={openWorkshopGoal}
           onBuild={()=>{setBuildingSlot(null);setSheet('build');}}
-          onPlot={i=>{setSelected(i);setManualPlot(true);setNotice('');setSheet(null);window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));}}/>}
+          onPlot={i=>{setSelected(i);setManualPlot(true);setNotice('');setSheet(null);window.requestAnimationFrame(()=>actionPanel.current?.scrollIntoView({block:'nearest'}));}}/></>}
         {sheet==='guide' && <div className="grid gap-3">
           {(hintUnlocked || hintAdsReady) && <button className={button} disabled={adBusy || save.conflict || !save.available}
             onClick={()=>void getHint()}>{ft(adBusy?'Opening ad…':hintUnlocked?'Show hint':'Watch ad · 1 hint')}</button>}

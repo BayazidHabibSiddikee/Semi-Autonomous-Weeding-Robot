@@ -44,6 +44,7 @@ var path_old_zoom := 1.0
 const Models := preload("res://farm_models.gd")
 const RoverParts := preload("res://rover_parts.gd")
 const Career := preload("res://farm_state.gd")
+const EngineeringLab := preload("res://engineering_lab.gd")
 const Buildings := preload("res://farm_buildings.gd")
 const Sensors := preload("res://farm_sensors.gd")
 const SensorView := preload("res://sensor_view.gd")
@@ -19356,6 +19357,84 @@ func _add_next_level_card(rank: int) -> void:
 		if new_plots > 0:
 			stack.add_child(_catalog_label("New land available · %d %s" % [new_plots,"plot" if new_plots == 1 else "plots"]))
 
+func _open_engineering_lab() -> void:
+	if not _open_panel("Engineering lab"): return
+	var stages := EngineeringLab.stages()
+	var index: int = career.engineering_values.size()
+	overlay_body.add_child(_catalog_label("Certificates · %d / %d" % [index,stages.size()]))
+	if index >= stages.size():
+		overlay_body.add_child(_catalog_label("All certificates earned. Battery tuning reduces simulated rover motion energy by 10%."))
+		if not career.fleet_ids.is_empty():
+			var scan := _button("Run simulated field scan")
+			var report := _catalog_label("")
+			scan.pressed.connect(func() -> void:
+				var result := EngineeringLab.simulated_field_scan(career.plots,float(career.engineering_values[4]))
+				report.text = "Detected plots: %s · ripe found %d/%d · false alarms %d · missed %d" % [
+					str(result.detected),result.hits,result.targets,result.falseAlarms,result.missed]
+			)
+			overlay_body.add_child(scan)
+			overlay_body.add_child(report)
+		return
+	var stage: Dictionary = stages[index]
+	overlay_body.add_child(_catalog_label("Stage %d · %s" % [index+1,stage.title]))
+	overlay_body.add_child(_catalog_label(str(stage.brief)))
+	var access: String = career.engineering_access()
+	if not access.is_empty():
+		overlay_body.add_child(_catalog_label(access))
+		if str(stage.id) == "model" and career.fleet_ids.is_empty():
+			var studio := _button("Open Robot Studio")
+			studio.pressed.connect(func() -> void:
+				_close_workshop()
+				_open_workshop(false)
+			)
+			overlay_body.add_child(studio)
+		return
+	var value: Array = [float(stage.initial)]
+	var preview := _catalog_label("")
+	var update_preview := func() -> void:
+		var result := EngineeringLab.evaluate(index,float(value[0]))
+		preview.text = "%s %s · %s" % [str(value[0]),stage.unit,str(result.lines[0]) if not result.lines.is_empty() else ""]
+	if str(stage.id) == "program":
+		var choice := OptionButton.new()
+		for sequence in EngineeringLab.SEQUENCES: choice.add_item(sequence)
+		choice.select(int(value[0]))
+		choice.item_selected.connect(func(i: int) -> void:
+			value[0] = float(i)
+			update_preview.call()
+		)
+		overlay_body.add_child(choice)
+	else:
+		var slider := HSlider.new()
+		slider.min_value = float(stage.min)
+		slider.max_value = float(stage.max)
+		slider.step = float(stage.step)
+		slider.value = float(value[0])
+		slider.custom_minimum_size.y = 40
+		slider.value_changed.connect(func(v: float) -> void:
+			value[0] = v
+			update_preview.call()
+		)
+		overlay_body.add_child(slider)
+	update_preview.call()
+	overlay_body.add_child(preview)
+	if str(stage.id) == "energy":
+		overlay_body.add_child(_catalog_label("Certificate bonus: 10% less simulated rover motion energy."))
+	var run := _button("Run held-out test" if str(stage.id) == "model" else "Run test")
+	run.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	run.pressed.connect(func() -> void:
+		var result := EngineeringLab.evaluate(index,float(value[0]),true)
+		var line := str(result.lines[0]) if not result.lines.is_empty() else "Invalid setting."
+		if not bool(result.passed):
+			preview.text = line + " · Adjust and retry."
+			return
+		var note: String = career.complete_engineering_stage(float(value[0]))
+		career.save_game()
+		_close_workshop()
+		_refresh(note)
+		_open_engineering_lab()
+	)
+	overlay_body.add_child(run)
+
 func _open_goals() -> void:
 	if not _open_panel("Farm goals"):
 		return
@@ -19368,6 +19447,12 @@ func _open_goals() -> void:
 	title.add_theme_font_size_override("font_size",24)
 	title.add_theme_color_override("font_color",Color("#203829"))
 	overlay_body.add_child(title)
+	var lab := _button("Engineering lab · %d / %d" % [career.engineering_values.size(),EngineeringLab.stages().size()])
+	lab.pressed.connect(func() -> void:
+		_close_workshop()
+		_open_engineering_lab()
+	)
+	overlay_body.add_child(lab)
 	if rank < last:
 		_add_next_level_card(rank)
 	if career.can_level_up():

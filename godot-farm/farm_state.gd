@@ -3,6 +3,7 @@ extends RefCounted
 
 const SAVE_PATH := "user://farm-career.json"
 const Sensors := preload("res://farm_sensors.gd")
+const EngineeringLab := preload("res://engineering_lab.gd")
 const YardPaths := preload("res://yard_paths.gd")
 const YardDecor := preload("res://yard_decor.gd")
 const LEVEL_SALES := [0, 3, 7, 15, 31, 63, 127]
@@ -102,6 +103,7 @@ const CAREER_STEPS := [
 ]
 var career_claimed := 0
 var career_events: Dictionary = {}
+var engineering_values: Array = []
 var crates := 0
 var runs := 0
 var region := "Bangladesh"
@@ -534,6 +536,24 @@ func career_milestone() -> Dictionary:
 	if career_claimed >= CAREER_STEPS.size():
 		return {}
 	return CAREER_STEPS[career_claimed]
+
+func engineering_access() -> String:
+	var stages := EngineeringLab.stages()
+	if engineering_values.size() >= stages.size(): return "All certificates earned."
+	var stage: Dictionary = stages[engineering_values.size()]
+	if level() < int(stage.level): return "Reach farm level %d." % int(stage.level)
+	if str(stage.id) == "model" and fleet_ids.is_empty(): return "Deploy a rover from Robot Studio first."
+	return ""
+
+func complete_engineering_stage(value: float) -> String:
+	if not engineering_access().is_empty(): return engineering_access()
+	var index := engineering_values.size()
+	if not bool(EngineeringLab.evaluate(index,value,true).passed):
+		return "Test failed. Adjust your design and try again."
+	var stage: Dictionary = EngineeringLab.stages()[index]
+	engineering_values.append(value)
+	coins += int(stage.reward)
+	return "Certificate earned · +%d coins." % int(stage.reward)
 
 func career_milestone_ready() -> bool:
 	var step := career_milestone()
@@ -999,7 +1019,8 @@ func advance_day() -> String:
 func _shift_energy(profile: Dictionary, blocks: Array, weather: int) -> float:
 	var drives := maxi(1,blocks.count("drive"))
 	var traction := 1.15 if weather == RAIN else (1.35 if weather == HOT else 1.0)
-	return float(profile.rolling)*3.5*(drives+1)*traction + 0.5*float(profile.mass)*pow(float(profile.speed),2)*(drives+1)
+	var motion := float(profile.rolling)*3.5*(drives+1)*traction + 0.5*float(profile.mass)*pow(float(profile.speed),2)*(drives+1)
+	return motion * (0.9 if engineering_values.size() >= 2 else 1.0)
 
 ## An explicit Work block opts a deployed machine into the daily shift.
 ## Snapshot targets so rovers do not repeat work on newly changed plots.
@@ -4251,6 +4272,7 @@ func save_game() -> bool:
 	var data := {"version":6,"rank_floor":rank_floor,"coins":coins,"day":day,"sales":sales,"crates":crates,"runs":runs,"plots":plots,"buildings":buildings,"designs":designs,"active_design_id":active_design_id,"next_design_id":next_design_id,"deployed_design_id":deployed_design_id,"fleet_ids":fleet_ids,"fleet_snapshots":fleet_snapshots,"region":region,"debt":debt,"hints":hint_keys,"machines":machines,"lesson_step":lesson_step,"lesson_hidden":lesson_hidden,"selected_crop":selected_crop,"plot_crops":plot_crops,"growth_left":growth_left,"crop_stock":crop_stock}
 	data.merge(browser_records)
 	data["career_milestones"] = {"claimed":career_claimed,"events":career_events}
+	data["engineering_lab"] = engineering_values
 	data["live_days"] = live_days
 	data["auto_replant"] = auto_replant
 	data["day_elapsed"] = day_elapsed
@@ -4817,6 +4839,7 @@ func _load_game_paths(paths: Array) -> bool:
 		if not milestones is Dictionary:
 			milestones = {}
 		career_claimed = clampi(int(milestones.get("claimed",0)),0,CAREER_STEPS.size())
+		engineering_values = EngineeringLab.clean_values(data.get("engineering_lab",[]))
 		career_events = {}
 		var events: Variant = milestones.get("events",{})
 		if events is Dictionary:
