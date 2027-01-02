@@ -353,7 +353,27 @@ try {
   }
   const certified=await reloadFarm();
   if(JSON.stringify(certified.engineering_lab)!==JSON.stringify([24,1,75,2])) throw Error('Engineering reload failed');
-  evidence.engineering={certificates:4,reloaded:true};
+  // Advance only the test fixture's rank to exercise later lab controls without
+  // grinding levels. The earlier journey earned its rover through the UI.
+  async function setFixtureRank(rank) {
+    const ok=await ev(`(()=>{const key='agrifarma-career-pending-v1',p=JSON.parse(localStorage.getItem(key)||'null');
+      if(!p?.data)return false;p.data.rank_floor=${JSON.stringify(rank)};localStorage.setItem(key,JSON.stringify(p));return true})()`);
+    if(!ok) throw Error('Career fixture missing');
+    await reloadFarm();
+    await tapAria('Menu','header [aria-label]');await requireTap('Engineering lab',true);
+  }
+  await setFixtureRank(4);
+  await setLabValue(78);await requireTap('Run held-out test',true);
+  await setFixtureRank(5);
+  await setLabValue(35);await requireTap('Run held-out test',true);
+  await setLabValue(2);await requireTap('Run test',true);
+  const advanced=await getCareer();
+  if(JSON.stringify(advanced.engineering_lab)!==JSON.stringify([24,1,75,2,78,35,2]))
+    throw Error('Advanced engineering certificates did not save');
+  await setFixtureRank(6);
+  if(!await ev("document.querySelector('dialog[open]')?.innerText.includes('Deploy two rovers')"))
+    throw Error('Fleet deployment requirement missing');
+  evidence.engineering={certificates:7,reloaded:true,advancedRanksFixture:true,fleetGate:true};
   await writeFile(join(evidenceDir,'fresh-journey-metrics.json'),JSON.stringify(evidence,null,2)+'\n');
   console.log(JSON.stringify({result:'passed',tool:evidence.tool,level:career.rank_floor,sales:career.sales,coins:career.coins,
     openPlots,workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,
