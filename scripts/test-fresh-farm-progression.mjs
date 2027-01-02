@@ -336,6 +336,24 @@ try {
     throw Error('Refined sale did not persist.');
   evidence.refining={workshopLevel:2,originalGross:freshLot.gross,refinedGross:refinedLot.gross,
     processingFee:refinedLot.fee-freshLot.fee,salePersisted:true};
+  // Exercise the engineering controls through the rendered farm, then reload.
+  await tapAria('Menu','header [aria-label]');await requireTap('Engineering lab',true);
+  async function setLabValue(value) {
+    const ok=await ev(`(()=>{const e=document.querySelector('dialog[open] input[type=range],dialog[open] select[aria-label="Control sequence"]');
+      if(!e)return false;const proto=e.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto,'value').set.call(e,${JSON.stringify(value)});
+      e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+    if(!ok) throw Error('Engineering control missing');
+    await delay(150);
+  }
+  for(const value of [24,1,75,2]) {
+    await setLabValue(value);await requireTap('Run test',true);
+    const saved=await getCareer();
+    if(!saved.engineering_lab?.includes(value)) throw Error('Engineering certificate did not save: '+value);
+  }
+  const certified=await reloadFarm();
+  if(JSON.stringify(certified.engineering_lab)!==JSON.stringify([24,1,75,2])) throw Error('Engineering reload failed');
+  evidence.engineering={certificates:4,reloaded:true};
   await writeFile(join(evidenceDir,'fresh-journey-metrics.json'),JSON.stringify(evidence,null,2)+'\n');
   console.log(JSON.stringify({result:'passed',tool:evidence.tool,level:career.rank_floor,sales:career.sales,coins:career.coins,
     openPlots,workshopLevel:career.buildings.find(b=>b.kind==='workshop')?.level,
