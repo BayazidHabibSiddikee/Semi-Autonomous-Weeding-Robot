@@ -977,7 +977,7 @@ func _create_environment() -> void:
 	environment.background_color = Color("#c1dce6")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("#dbe8ee")
-	environment.ambient_light_energy = 0.52
+	environment.ambient_light_energy = 0.60
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	world.environment = environment
 	farm_environment = environment
@@ -985,7 +985,7 @@ func _create_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, -32, 0)
 	sun.light_color = Color("#fff4e4")
-	sun.light_energy = 0.76
+	sun.light_energy = 0.88
 	sun.shadow_enabled = true
 	sun_light = sun
 	add_child(sun)
@@ -1056,7 +1056,7 @@ func _create_land() -> void:
 	meadow_material.set_shader_parameter("meadow_color",load("res://assets/meadow-albedo.png"))
 	meadow_material.set_shader_parameter("meadow_normal",load("res://assets/meadow-normal.png"))
 	meadow_material.set_shader_parameter("meadow_variation",load("res://assets/meadow-variation.png"))
-	meadow_material.set_shader_parameter("tint",Color("#d1dfb6"))
+	meadow_material.set_shader_parameter("tint",Color("#d5e7ae"))
 	Models.box(self, Vector3(160,0.2,160), Vector3(0,-0.22,0), meadow_material)
 	soil_material = Models.surface(Models.material(Color.WHITE, 0.96),"loam-albedo.png","loam-normal.png",0.75)
 	soil_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -2707,6 +2707,30 @@ func _style(background: Color, radius: int) -> StyleBoxFlat:
 	box.content_margin_bottom = 9
 	return box
 
+## The farm HUD uses carved dark panels and a warm edge so it reads as part of
+## the game world instead of a browser form laid over the scene.
+func _game_panel_style(background: Color, radius: int, inset: int = 12) -> StyleBoxFlat:
+	var box := _style(background,radius)
+	box.border_color = Color("#c59a45")
+	box.set_border_width_all(2)
+	box.content_margin_left = inset
+	box.content_margin_right = inset
+	box.content_margin_top = inset - 2
+	box.content_margin_bottom = inset - 2
+	box.shadow_color = Color(0.055,0.09,0.055,0.52)
+	box.shadow_size = 10
+	box.shadow_offset = Vector2(0,5)
+	return box
+
+func _game_action_style(background: Color, border: Color) -> StyleBoxFlat:
+	var box := _style(background,11)
+	box.border_color = border
+	box.set_border_width_all(2)
+	box.shadow_color = Color(0.08,0.09,0.035,0.42)
+	box.shadow_size = 5
+	box.shadow_offset = Vector2(0,2)
+	return box
+
 func _button(text: String) -> Button:
 	var button := Button.new()
 	button.text = text
@@ -2746,13 +2770,14 @@ func _create_hud() -> void:
 	add_child(hud)
 	plot_quick_button = _button("Plant")
 	plot_quick_button.focus_mode = Control.FOCUS_NONE
-	plot_quick_button.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	plot_quick_button.add_theme_stylebox_override("normal",_game_action_style(Color("#efbd48"),Color("#ffe7a0")))
+	plot_quick_button.add_theme_stylebox_override("hover",_game_action_style(Color("#ffd36a"),Color("#fff0bd")))
 	plot_quick_button.pressed.connect(_use_plot_quick_action)
 	plot_quick_button.hide()
 	hud.add_child(plot_quick_button)
 	var top := PanelContainer.new()
 	top_panel = top
-	top.add_theme_stylebox_override("panel",_style(Color("#243c30"),14))
+	top.add_theme_stylebox_override("panel",_game_panel_style(Color("#243c30"),14,10))
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	top.offset_left = 14
 	top.offset_right = -14
@@ -2835,7 +2860,7 @@ func _create_hud() -> void:
 	bottom_panel = bottom
 	# Keep the lower edge anchored while the action column changes height.
 	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	bottom.add_theme_stylebox_override("panel",_style(Color("#f5f0dc"),16))
+	bottom.add_theme_stylebox_override("panel",_game_panel_style(Color("#294332"),16,13))
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom.offset_left = 14
 	bottom.offset_right = -14
@@ -2858,7 +2883,7 @@ func _create_hud() -> void:
 	instruction.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	instruction.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	instruction.add_theme_font_size_override("font_size",20)
-	instruction.add_theme_color_override("font_color",Color("#203829"))
+	instruction.add_theme_color_override("font_color",Color("#fff0c8"))
 	status_row.add_child(instruction)
 	region_button = _button("Region")
 	region_button.add_theme_font_size_override("font_size",15)
@@ -2941,7 +2966,7 @@ func _create_hud() -> void:
 		harvest_progress.add_child(segment)
 	harvest_progress.hide()
 	message = Label.new()
-	message.add_theme_color_override("font_color",Color("#536444"))
+	message.add_theme_color_override("font_color",Color("#c5d5ad"))
 	message.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	column.add_child(message)
 	plot_seed_choices = HBoxContainer.new()
@@ -2963,7 +2988,9 @@ func _create_hud() -> void:
 	column.add_child(buttons)
 	action = _button("Plant seeds")
 	action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	action.add_theme_stylebox_override("normal",_style(Color("#edc45e"),12))
+	action.add_theme_stylebox_override("normal",_game_action_style(Color("#efbd48"),Color("#ffe7a0")))
+	action.add_theme_stylebox_override("hover",_game_action_style(Color("#ffd36a"),Color("#fff0bd")))
+	action.add_theme_stylebox_override("pressed",_game_action_style(Color("#d99932"),Color("#f5d17c")))
 	action.tooltip_text = "Work selected plot · E / controller A"
 	action.pressed.connect(_act)
 	buttons.add_child(action)

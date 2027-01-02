@@ -2,14 +2,14 @@ type FarmExperience = '3d' | 'light';
 const STORAGE_KEY = 'agrifarma-farm-experience';
 
 export function preferredFarmExperience(): FarmExperience {
-  if (typeof window === 'undefined') return 'light';
+  if (typeof window === 'undefined') return '3d';
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === '3d' || saved === 'light') return saved;
   } catch { /* Storage can be unavailable in private browsing. */ }
-  // Start on the lightweight farm on every device. The 3D runtime is loaded
-  // only after the player chooses it; remember that choice on this device.
-  return 'light';
+  // Fresh careers open directly into the immersive Godot farm. A player's
+  // explicit lightweight choice remains remembered on this device.
+  return '3d';
 }
 
 export function rememberFarmExperience(mode: FarmExperience): void {
